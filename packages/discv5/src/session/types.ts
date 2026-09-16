@@ -35,6 +35,20 @@ export interface ISessionConfig {
    * UDP endpoint does not match observed socket address)
    */
   allowUnverifiedSessions: boolean;
+  /**
+   * Address family to contact first when both sockets are bound and the remote ENR advertises both.
+   * Defaults to IPv4. Only affects dual-stack operation.
+   */
+  dualStackPreferredFamily?: 4 | 6;
+}
+
+/** Per-request options */
+export interface RequestOpts {
+  /**
+   * A probe is sent for a side effect only (e.g. to collect an address vote). Its failure must not
+   * fail other requests queued to the same node address or change the node's connection status.
+   */
+  probe?: boolean;
 }
 
 export enum RequestErrorType {
@@ -54,6 +68,8 @@ export enum RequestErrorType {
   EncryptionFailed = 6,
   /** The multiaddr provided is invalid */
   InvalidMultiaddr = 7,
+  /** The transport could not send the request packet (e.g. no route to the destination) */
+  SendFailed = 8,
 }
 
 export enum ResponseErrorType {
@@ -128,6 +144,8 @@ export interface IRequestCall {
    * determine the connection direction of the session.
    */
   initiatingSession: boolean;
+  /** See {@link RequestOpts.probe} */
+  probe?: boolean;
 }
 
 export interface ISessionEvents {

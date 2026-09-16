@@ -103,17 +103,19 @@ export class UDPTransportService
 
   async send(to: Multiaddr, toId: string, packet: IPacket): Promise<void> {
     const nodeAddr = multiaddrToObject(to);
-    if (nodeAddr.family === 4) {
-      if (!this.ip4) {
-        throw new Error("Cannot send to an IPv4 address without a bound IPv4 socket");
-      }
-      this.ip4.socket?.send(encodePacket(toId, packet), nodeAddr.port, nodeAddr.host);
-    } else if (nodeAddr.family === 6) {
-      if (!this.ip6) {
-        throw new Error("Cannot send to an IPv6 address without a bound IPv6 socket");
-      }
-      this.ip6.socket?.send(encodePacket(toId, packet), nodeAddr.port, nodeAddr.host);
+    const socketOpts = nodeAddr.family === 4 ? this.ip4 : this.ip6;
+    if (!socketOpts) {
+      throw new Error(`Cannot send to an IPv${nodeAddr.family} address without a bound IPv${nodeAddr.family} socket`);
     }
+    const socket = socketOpts.socket;
+    if (!socket) {
+      throw new Error("Transport not started");
+    }
+    // dgram reports send errors (e.g. ENETUNREACH) only through the callback
+    const data = encodePacket(toId, packet);
+    await new Promise<void>((resolve, reject) => {
+      socket.send(data, nodeAddr.port, nodeAddr.host, (err) => (err ? reject(err) : resolve()));
+    });
   }
 
   addExpectedResponse(ipAddress: string): void {

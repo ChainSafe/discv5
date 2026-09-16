@@ -5,6 +5,7 @@ import {generateKeypair} from "../../../src/index.js";
 import {
   type Ip,
   type SocketAddress,
+  getSocketAddressMultiaddrOnENR,
   getSocketAddressOnENR,
   getSocketAddressOnENRByFamily,
   isEqualSocketAddress,
@@ -193,27 +194,51 @@ describe("get/set SocketAddress on ENR", () => {
     expect(getSocketAddressOnENRByFamily(enr, 6)).to.deep.equal(addr6);
   });
 
-  it("keeps dual-stack ENR lookup preference for IPv6", () => {
-    const addr4: SocketAddress = {
-      ip: {
-        octets: Uint8Array.from([127, 0, 0, 1]),
-        type: 4,
-      },
-      port: 53,
-    };
-    const addr6: SocketAddress = {
-      ip: {
-        octets: Uint8Array.from([0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8]),
-        type: 6,
-      },
-      port: 54,
-    };
+  const addr4: SocketAddress = {
+    ip: {
+      octets: Uint8Array.from([127, 0, 0, 1]),
+      type: 4,
+    },
+    port: 53,
+  };
+  const addr6: SocketAddress = {
+    ip: {
+      octets: Uint8Array.from([0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8]),
+      type: 6,
+    },
+    port: 54,
+  };
+  const dualStackEnr = (): SignableENR => {
     const enr = SignableENR.createV4(generateKeypair("secp256k1").privateKey);
-
     setSocketAddressOnENR(enr, addr4);
     setSocketAddressOnENR(enr, addr6);
+    return enr;
+  };
 
-    expect(getSocketAddressOnENR(enr, {ip4: true, ip6: true})).to.deep.equal(addr6);
+  it("prefers IPv4 for dual-stack ENR by default", () => {
+    const enr = dualStackEnr();
+    expect(getSocketAddressOnENR(enr, {ip4: true, ip6: true})).to.deep.equal(addr4);
+    expect(getSocketAddressMultiaddrOnENR(enr, {ip4: true, ip6: true})?.toString()).to.equal(
+      multiaddrFromSocketAddress(addr4).toString()
+    );
+  });
+
+  it("prefers IPv6 for dual-stack ENR when requested", () => {
+    const enr = dualStackEnr();
+    expect(getSocketAddressOnENR(enr, {ip4: true, ip6: true}, 6)).to.deep.equal(addr6);
+    expect(getSocketAddressMultiaddrOnENR(enr, {ip4: true, ip6: true}, 6)?.toString()).to.equal(
+      multiaddrFromSocketAddress(addr6).toString()
+    );
+  });
+
+  it("falls back to the other family when the preferred one is unavailable", () => {
+    const enr6 = SignableENR.createV4(generateKeypair("secp256k1").privateKey);
+    setSocketAddressOnENR(enr6, addr6);
+    expect(getSocketAddressOnENR(enr6, {ip4: true, ip6: true})).to.deep.equal(addr6);
+
+    const enr = dualStackEnr();
+    expect(getSocketAddressOnENR(enr, {ip4: false, ip6: true})).to.deep.equal(addr6);
+    expect(getSocketAddressOnENR(enr, {ip4: true, ip6: false}, 6)).to.deep.equal(addr4);
   });
 });
 

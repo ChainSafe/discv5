@@ -78,6 +78,10 @@ export interface IActiveRequest<T extends RequestMessage = RequestMessage, U ext
    */
   lookupId?: number;
   /**
+   * Sent for a side effect only; its failure must not change the node's connection status
+   */
+  probe?: boolean;
+  /**
    * Callback if this request was from a user level request.
    */
   callbackPromise?: {

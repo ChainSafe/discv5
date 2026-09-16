@@ -278,3 +278,46 @@ describe("UDP4+6 transport", () => {
     });
   });
 });
+
+describe("UDP transport send errors", () => {
+  const nodeId = bytesToHex(new Uint8Array(32).fill(3));
+  const packet: IPacket = {
+    header: {
+      authdata: new Uint8Array(32).fill(2),
+      authdataSize: 32,
+      flag: PacketType.Message,
+      nonce: new Uint8Array(NONCE_SIZE),
+      protocolId: "discv5",
+      version: 1,
+    },
+    maskingIv: new Uint8Array(MASKING_IV_SIZE),
+    message: new Uint8Array(44).fill(1),
+  };
+
+  it("should reject when the datagram cannot be delivered", async () => {
+    const t = new UDPTransportService({bindAddrs: {ip6: multiaddr("/ip6/::1/udp/49530")}, nodeId});
+    await t.start();
+    try {
+      // an IPv4-mapped destination is refused by an IPv6-only socket on every platform, while an
+      // unrouted global address is silently accepted by kernels that have an IPv6 default route
+      await expect(t.send(multiaddr("/ip6/::ffff:127.0.0.1/udp/9"), nodeId, packet)).rejects.toThrow();
+    } finally {
+      await t.stop();
+    }
+  });
+
+  it("should reject before start", async () => {
+    const t = new UDPTransportService({bindAddrs: {ip4: multiaddr("/ip4/127.0.0.1/udp/49531")}, nodeId});
+    await expect(t.send(multiaddr("/ip4/127.0.0.1/udp/9"), nodeId, packet)).rejects.toThrow("Transport not started");
+  });
+
+  it("should reject a family without a bound socket", async () => {
+    const t = new UDPTransportService({bindAddrs: {ip4: multiaddr("/ip4/127.0.0.1/udp/49532")}, nodeId});
+    await t.start();
+    try {
+      await expect(t.send(multiaddr("/ip6/::1/udp/9"), nodeId, packet)).rejects.toThrow("without a bound IPv6 socket");
+    } finally {
+      await t.stop();
+    }
+  });
+});

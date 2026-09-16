@@ -67,7 +67,7 @@ export type NodeContact =
  *
  * Note: this function may error if the input can't derive a public key or a valid socket address
  */
-export function createNodeContact(input: ENR | Multiaddr, ipMode: IPMode): NodeContact {
+export function createNodeContact(input: ENR | Multiaddr, ipMode: IPMode, preferFamily: 4 | 6 = 4): NodeContact {
   if (isMultiaddr(input)) {
     const options = multiaddrToObject(input);
     if ((options.family === 4 && !ipMode.ip4) || (options.family === 6 && !ipMode.ip6)) {
@@ -93,17 +93,29 @@ export function createNodeContact(input: ENR | Multiaddr, ipMode: IPMode): NodeC
       type: INodeContactType.Raw,
     };
   }
-  const socketAddr = getSocketAddressMultiaddrOnENR(input, ipMode);
+  const socketAddr = getSocketAddressMultiaddrOnENR(input, ipMode, preferFamily);
   if (!socketAddr) {
     throw new Error("ENR has no suitable udp multiaddr given the IP mode");
   }
+  return createNodeContactAt(input, socketAddr);
+}
+
+/**
+ * Create an ENR contact at a known socket address instead of the address the ENR would select,
+ * e.g. the address of an already established session.
+ */
+export function createNodeContactAt(enr: ENR, socketAddr: Multiaddr): NodeContact {
+  const components = socketAddr.getComponents();
+  if (components.length !== 2 || !["ip4", "ip6"].includes(components[0].name) || components[1].name !== "udp") {
+    throw new Error("Socket address must be a bare /ip4|ip6/../udp/.. multiaddr");
+  }
   return {
-    enr: input,
+    enr,
     nodeAddress: {
-      nodeId: input.nodeId,
+      nodeId: enr.nodeId,
       socketAddr,
     },
-    publicKey: createKeypair({publicKey: input.publicKey, type: input.keypairType}),
+    publicKey: createKeypair({publicKey: enr.publicKey, type: enr.keypairType}),
     type: INodeContactType.Enr,
   };
 }

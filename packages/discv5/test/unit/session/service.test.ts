@@ -1,14 +1,21 @@
+import {EventEmitter} from "node:events";
 import {SignableENR} from "@chainsafe/enr";
 import {type Multiaddr, multiaddr} from "@multiformats/multiaddr";
 import {hexToBytes} from "ethereum-cryptography/utils.js";
 import {afterEach, beforeEach, describe, expect, it} from "vitest";
 import {defaultConfig} from "../../../src/config/index.js";
-import {createKeypair} from "../../../src/keypair/index.js";
-import {createFindNodeMessage} from "../../../src/message/index.js";
+import {createKeypair, generateKeypair} from "../../../src/keypair/index.js";
+import {
+  MessageType,
+  type RequestId,
+  type ResponseMessage,
+  createFindNodeMessage,
+  createPingMessage,
+} from "../../../src/message/index.js";
 import {type IPacket, PacketType, createWhoAreYouPacket} from "../../../src/packet/index.js";
-import {SessionService} from "../../../src/session/index.js";
-import {createNodeContact} from "../../../src/session/nodeInfo.js";
-import {UDPTransportService} from "../../../src/transport/index.js";
+import {RequestErrorType, SessionService} from "../../../src/session/index.js";
+import {type NodeContact, createNodeContact} from "../../../src/session/nodeInfo.js";
+import {type ITransportService, UDPTransportService} from "../../../src/transport/index.js";
 
 describe("session service", () => {
   const kp0 = createKeypair({
@@ -92,5 +99,125 @@ describe("session service", () => {
   });
   it("should only accept WhoAreYou packets from destinations with existing pending requests", async () => {
     // TODO implement or delete this
+  });
+});
+
+describe("session service send failures and probes", () => {
+  const kpA = generateKeypair("secp256k1");
+  const kpB = generateKeypair("secp256k1");
+  const enrA = SignableENR.createV4(kpA.privateKey);
+  const enrB = SignableENR.createV4(kpB.privateKey);
+  enrB.ip = "127.0.0.1";
+  enrB.udp = 49040;
+  const contactB = (opts?: {preferFamily?: 4 | 6}): NodeContact =>
+    createNodeContact(enrB.toENR(), {ip4: true, ip6: true}, opts?.preferFamily);
+
+  /** Transport that records sends and resolves or rejects them in the given order */
+  function stubTransport(outcomes: ("ok" | "fail")[]): {transport: ITransportService; sends: Multiaddr[]} {
+    const sends: Multiaddr[] = [];
+    const transport = Object.assign(new EventEmitter(), {
+      bindAddrs: [],
+      getContactableAddr: () => undefined,
+      ipMode: {ip4: true, ip6: true},
+      send: async (to: Multiaddr): Promise<void> => {
+        sends.push(to);
+        if ((outcomes.shift() ?? "ok") === "fail") {
+          throw Object.assign(new Error("send ENETUNREACH"), {code: "ENETUNREACH"});
+        }
+      },
+      start: () => Promise.resolve(),
+      stop: () => Promise.resolve(),
+    }) as unknown as ITransportService;
+    return {sends, transport};
+  }
+
+  async function withService(
+    outcomes: ("ok" | "fail")[],
+    fn: (service: SessionService, sends: Multiaddr[], failed: [RequestId, RequestErrorType][]) => Promise<void>
+  ): Promise<void> {
+    const {transport, sends} = stubTransport(outcomes);
+    const service = new SessionService(defaultConfig, enrA, kpA, transport);
+    const failed: [RequestId, RequestErrorType][] = [];
+    service.on("requestFailed", (id, err) => failed.push([id, err]));
+    await service.start();
+    try {
+      await fn(service, sends, failed);
+    } finally {
+      await service.stop();
+    }
+  }
+
+  const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("should fail the request at once with SendFailed when the transport cannot send", async () => {
+    await withService(["fail"], async (service, _sends, failed) => {
+      const request = createFindNodeMessage([0]);
+      const start = Date.now();
+      service.sendRequest(contactB(), request);
+      await tick();
+      expect(failed).to.deep.equal([[request.id, RequestErrorType.SendFailed]]);
+      expect(Date.now() - start).to.be.lessThan(defaultConfig.requestTimeout / 2);
+    });
+  });
+
+  it("should fail requests queued behind a request whose send failed", async () => {
+    await withService(["fail"], async (service, sends, failed) => {
+      const request1 = createFindNodeMessage([0]);
+      const request2 = createFindNodeMessage([1]);
+      service.sendRequest(contactB(), request1);
+      service.sendRequest(contactB(), request2);
+      await tick();
+      expect(failed.map(([id]) => id)).to.deep.equal([request1.id, request2.id]);
+      expect(sends.length).to.equal(1);
+    });
+  });
+
+  it("should not fail queued requests when a probe fails, and should send the next one", async () => {
+    await withService(["fail", "ok"], async (service, sends, failed) => {
+      const probe = createPingMessage(1n);
+      const request = createFindNodeMessage([0]);
+      service.sendRequest(contactB(), probe, {probe: true});
+      service.sendRequest(contactB(), request);
+      await tick();
+      expect(failed).to.deep.equal([[probe.id, RequestErrorType.SendFailed]]);
+      expect(sends.length).to.equal(2);
+    });
+  });
+
+  it("should keep the probe flag on a request dequeued after another completes", async () => {
+    await withService(["ok", "fail", "ok"], async (service, sends, failed) => {
+      const request1 = createFindNodeMessage([0]);
+      const probe = createPingMessage(1n);
+      const request3 = createFindNodeMessage([1]);
+      const contact = contactB();
+      service.sendRequest(contact, request1);
+      service.sendRequest(contact, probe, {probe: true});
+      service.sendRequest(contact, request3);
+      await tick();
+      expect(sends.length).to.equal(1);
+
+      service["handleResponse"](contact.nodeAddress, {id: request1.id, type: MessageType.PONG} as ResponseMessage);
+      await tick();
+      expect(failed).to.deep.equal([[probe.id, RequestErrorType.SendFailed]]);
+      expect(sends.length).to.equal(3);
+    });
+  });
+
+  it("should verify a dual-stack ENR observed over either family", () => {
+    const {transport} = stubTransport([]);
+    const service = new SessionService(defaultConfig, enrA, kpA, transport);
+    const signableEnr = SignableENR.createV4(kpB.privateKey);
+    signableEnr.ip = "127.0.0.1";
+    signableEnr.udp = 9000;
+    signableEnr.ip6 = "::1";
+    signableEnr.udp6 = 9001;
+    const enr = signableEnr.toENR();
+    const verify = (addr: string): boolean =>
+      service["verifyEnr"](enr, {nodeId: enr.nodeId, socketAddr: multiaddr(addr)});
+
+    expect(verify("/ip4/127.0.0.1/udp/9000")).to.be.true;
+    expect(verify("/ip6/::1/udp/9001")).to.be.true;
+    expect(verify("/ip4/127.0.0.1/udp/9001")).to.be.false;
+    expect(verify("/ip6/::1/udp/9002")).to.be.false;
   });
 });

@@ -21,6 +21,7 @@ export type IDiscv5Config = ISessionConfig &
 export const defaultConfig: IDiscv5Config = {
   addrVotesToUpdateEnr: 10,
   allowUnverifiedSessions: false,
+  dualStackPreferredFamily: 4,
   enrUpdate: true,
   lookupNumResults: 16,
   lookupParallelism: 3,
