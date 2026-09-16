@@ -67,15 +67,25 @@ export function isEqualSocketAddress(s1: SocketAddress, s2: SocketAddress): bool
   return s1.port === s2.port;
 }
 
-export function getSocketAddressMultiaddrOnENR(enr: BaseENR, ipMode: IPMode): Multiaddr | undefined {
-  if (ipMode.ip6) {
-    const multiaddr = enr.getLocationMultiaddr("udp6");
+/**
+ * Families to try for a dual-stack ENR, in order. IPv4 first by default: it is reachable from nearly
+ * every host, while a bound IPv6 socket says nothing about IPv6 connectivity.
+ */
+function familyOrder(ipMode: IPMode, preferFamily: 4 | 6): (4 | 6)[] {
+  const order: (4 | 6)[] = preferFamily === 6 ? [6, 4] : [4, 6];
+  return order.filter((family) => (family === 4 ? ipMode.ip4 : ipMode.ip6));
+}
+
+export function getSocketAddressMultiaddrOnENR(
+  enr: BaseENR,
+  ipMode: IPMode,
+  preferFamily: 4 | 6 = 4
+): Multiaddr | undefined {
+  for (const family of familyOrder(ipMode, preferFamily)) {
+    const multiaddr = enr.getLocationMultiaddr(family === 4 ? "udp4" : "udp6");
     if (multiaddr) return multiaddr;
   }
-  if (ipMode.ip4) {
-    const multiaddr = enr.getLocationMultiaddr("udp4");
-    if (multiaddr) return multiaddr;
-  }
+  return undefined;
 }
 
 export function getSocketAddressOnENRByFamily(enr: BaseENR, family: 4 | 6): SocketAddress | undefined {
@@ -93,13 +103,13 @@ export function getSocketAddressOnENRByFamily(enr: BaseENR, family: 4 | 6): Sock
   return {ip, port};
 }
 
-export function getSocketAddressOnENR(enr: BaseENR, ipMode: IPMode): SocketAddress | undefined {
-  if (ipMode.ip6) {
-    const socketAddr = getSocketAddressOnENRByFamily(enr, 6);
-    if (socketAddr) return socketAddr;
-  }
-  if (ipMode.ip4) {
-    const socketAddr = getSocketAddressOnENRByFamily(enr, 4);
+export function getSocketAddressOnENR(
+  enr: BaseENR,
+  ipMode: IPMode,
+  preferFamily: 4 | 6 = 4
+): SocketAddress | undefined {
+  for (const family of familyOrder(ipMode, preferFamily)) {
+    const socketAddr = getSocketAddressOnENRByFamily(enr, family);
     if (socketAddr) return socketAddr;
   }
   return undefined;

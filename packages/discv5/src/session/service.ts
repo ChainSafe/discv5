@@ -32,9 +32,9 @@ import {
   encodeChallengeData,
   encodeMessageAuthdata,
 } from "../packet/index.js";
-import type {IPMode, ITransportService} from "../transport/index.js";
+import type {ITransportService} from "../transport/index.js";
 import {TimeoutMap, multiaddrToObject} from "../util/index.js";
-import {getSocketAddressMultiaddrOnENR} from "../util/ip.js";
+import {getSocketAddressOnENRByFamily, isEqualSocketAddress, multiaddrToSocketAddress} from "../util/ip.js";
 import {
   type INodeAddress,
   INodeContactType,
@@ -51,6 +51,7 @@ import {
   type ISessionEvents,
   type NodeAddressString,
   RequestErrorType,
+  type RequestOpts,
 } from "./types.js";
 
 const log = debug("discv5:sessionService");
@@ -124,7 +125,7 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
    *
    * Keyed by NodeAddressString
    */
-  private pendingRequests: Map<NodeAddressString, [NodeContact, RequestMessage][]>;
+  private pendingRequests: Map<NodeAddressString, [NodeContact, RequestMessage, RequestOpts | undefined][]>;
 
   /**
    * Currently in-progress handshakes with peers.
@@ -143,8 +144,6 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
    * Keyed by NodeAddressString
    */
   private sessions: LRUCache<NodeAddressString, Session>;
-
-  private ipMode: IPMode;
 
   constructor(config: ISessionConfig, enr: SignableENR, keypair: IKeypair, transport: ITransportService) {
     super();
@@ -165,7 +164,6 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
     this.pendingRequests = new Map();
     this.activeChallenges = new LRUCache({max: config.sessionCacheCapacity, ttl: config.requestTimeout * 2});
     this.sessions = new LRUCache({max: config.sessionCacheCapacity, ttl: config.sessionTimeout});
-    this.ipMode = this.transport.ipMode;
   }
 
   /**
@@ -198,7 +196,7 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
   /**
    * Sends an RequestMessage to a node.
    */
-  sendRequest(contact: NodeContact, request: RequestMessage): void {
+  sendRequest(contact: NodeContact, request: RequestMessage, opts?: RequestOpts): void {
     const nodeAddr = getNodeAddress(contact);
     const nodeAddrStr = nodeAddressToString(nodeAddr);
 
@@ -215,7 +213,7 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
         pendingRequests = [];
         this.pendingRequests.set(nodeAddrStr, pendingRequests);
       }
-      pendingRequests.push([contact, request]);
+      pendingRequests.push([contact, request, opts]);
       return;
     }
 
@@ -239,6 +237,7 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
       handshakeSent: false,
       initiatingSession,
       packet,
+      probe: opts?.probe,
       request,
       retries: 1,
     };
@@ -246,10 +245,10 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
     // let the filter know we are expecting a response
     this.addExpectedResponse(nodeAddr.socketAddr);
 
-    this.send(nodeAddr, packet);
-
     this.activeRequestsNonceMapping.set(bytesToHex(packet.header.nonce), nodeAddr);
     this.activeRequests.set(nodeAddrStr, call);
+
+    this.sendRequestPacket(call);
   }
 
   /**
@@ -454,7 +453,7 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
         this.insertActiveRequest(requestCall);
 
         // Send the actual packet
-        this.send(nodeAddr, authPacket);
+        this.sendRequestPacket(requestCall);
 
         // Notify the application that the session has been established
         this.emit("established", nodeAddr, requestCall.contact.enr, connectionDirection, true);
@@ -473,7 +472,7 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
         this.insertActiveRequest(requestCall);
 
         // Send the actual request
-        this.send(nodeAddr, authPacket);
+        this.sendRequestPacket(requestCall);
 
         // send FINDNODE 0
         const request = createFindNodeMessage([0]);
@@ -491,11 +490,18 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
    * Returns true if they match
    */
   private verifyEnr(enr: ENR, nodeAddr: INodeAddress): boolean {
-    const enrMultiaddrIP4 = getSocketAddressMultiaddrOnENR(enr, {...this.ipMode, ip6: false} as IPMode);
-    const enrMultiaddrIP6 = getSocketAddressMultiaddrOnENR(enr, {...this.ipMode, ip4: false} as IPMode);
+    if (enr.nodeId !== nodeAddr.nodeId) {
+      return false;
+    }
+    const enrAddr4 = getSocketAddressOnENRByFamily(enr, 4);
+    const enrAddr6 = getSocketAddressOnENRByFamily(enr, 6);
+    if (!enrAddr4 && !enrAddr6) {
+      return true;
+    }
+    const observed = multiaddrToSocketAddress(nodeAddr.socketAddr);
     return (
-      enr.nodeId === nodeAddr.nodeId &&
-      (enrMultiaddrIP4?.equals(nodeAddr.socketAddr) ?? enrMultiaddrIP6?.equals(nodeAddr.socketAddr) ?? true)
+      (enrAddr4 !== undefined && isEqualSocketAddress(enrAddr4, observed)) ||
+      (enrAddr6 !== undefined && isEqualSocketAddress(enrAddr6, observed))
     );
   }
 
@@ -783,9 +789,9 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
 
       // increment the request retry count and restart the timeout
       log("Resending message to: %o", nodeAddr);
-      this.send(nodeAddr, requestCall.packet);
       requestCall.retries++;
       this.activeRequests.set(nodeAddrStr, requestCall);
+      this.sendRequestPacket(requestCall);
     }
   }
 
@@ -803,7 +809,7 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
         }
 
         log("Sending next awaiting message. Node: %o", request[0]);
-        this.sendRequest(request[0], request[1]);
+        this.sendRequest(request[0], request[1], request[2]);
       }
     }
   }
@@ -820,6 +826,11 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
     this.emit("requestFailed", requestCall.request.id, error);
 
     const nodeAddr = getNodeAddress(requestCall.contact);
+    if (requestCall.probe) {
+      // only handleResponse drains the queue otherwise, so a failed probe must hand over itself
+      this.sendNextRequest(nodeAddr);
+      return;
+    }
     this.failSession(nodeAddr, error, removeSession);
   }
 
@@ -846,5 +857,29 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
     this.transport
       .send(nodeAddr.socketAddr, nodeAddr.nodeId, packet)
       .catch((e) => log("Error sending packet to node %o: %s", nodeAddr, (e as Error).message));
+  }
+
+  /**
+   * Sends the packet of an active request. A send error fails the request at once instead of
+   * leaving it to the request timeout.
+   */
+  private sendRequestPacket(requestCall: IRequestCall): void {
+    const nodeAddr = getNodeAddress(requestCall.contact);
+    this.transport
+      .send(nodeAddr.socketAddr, nodeAddr.nodeId, requestCall.packet)
+      .catch((e) => this.handleSendFailure(requestCall, e as Error));
+  }
+
+  private handleSendFailure(requestCall: IRequestCall, e: Error): void {
+    const nodeAddr = getNodeAddress(requestCall.contact);
+    const nodeAddrStr = nodeAddressToString(nodeAddr);
+    // the callback is asynchronous: the request may have been answered or replaced already
+    if (this.activeRequests.get(nodeAddrStr) !== requestCall) {
+      return;
+    }
+    log("Send failed to node %o: %s", nodeAddr, e.message);
+    this.activeRequests.delete(nodeAddrStr);
+    this.removeExpectedResponse(nodeAddr.socketAddr);
+    this.failRequest(requestCall, RequestErrorType.SendFailed, false);
   }
 }

@@ -24,6 +24,7 @@ export interface IDiscv5Metrics {
 
   sentMessageCount: Gauge<{type: string}>;
   rcvdMessageCount: Gauge<{type: string}>;
+  requestFailedCount: Gauge<{reason: string}>;
 
   rateLimitHitIP: Gauge;
   rateLimitHitTotal: Gauge;
@@ -71,6 +72,12 @@ export function createDiscv5Metrics(register: MetricsRegister) {
       help: "Count of the discv5 messages received by message type",
       labelNames: ["type"],
       name: "discv5_rcvd_message_count",
+    }),
+    /** Total number of failed requests by failure reason */
+    requestFailedCount: register.gauge<{reason: string}>({
+      help: "Count of the discv5 requests that failed by reason",
+      labelNames: ["reason"],
+      name: "discv5_request_failed_count",
     }),
     /** Total number messages sent by message type */
     sentMessageCount: register.gauge<{type: string}>({

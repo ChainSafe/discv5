@@ -36,6 +36,10 @@ const libp2p = createLibp2p({
 });
 ```
 
+## Dual-stack
+
+With both `ip4` and `ip6` bind addresses, a peer that advertises both families is contacted over IPv4 first. Pass `config: {dualStackPreferredFamily: 6}` to try IPv6 first. Once a session exists with a peer, later requests reuse its address. A request whose packet cannot be sent (for example, no route to the peer's IPv6 address) fails at once with `SendFailed` instead of waiting for the request timeout.
+
 ## License
 
 Apache-2.0

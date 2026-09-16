@@ -9,8 +9,9 @@ import {
   createPeerIdFromPublicKey,
 } from "@chainsafe/enr";
 import type {PeerId, PrivateKey} from "@libp2p/interface";
-import type {Multiaddr} from "@multiformats/multiaddr";
+import {type Multiaddr, isMultiaddr} from "@multiformats/multiaddr";
 import {randomBytes} from "@noble/hashes/utils.js";
+import {LRUCache} from "lru-cache";
 import debug from "weald";
 import {type IDiscv5Config, defaultConfig} from "../config/index.js";
 import {
@@ -48,6 +49,7 @@ import {
   type INodeAddress,
   type NodeContact,
   createNodeContact,
+  createNodeContactAt,
   getNodeAddress,
   getNodeId,
 } from "../session/nodeInfo.js";
@@ -169,6 +171,15 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
   private connectedPeers: Map<NodeId, NodeJS.Timeout>;
 
   /**
+   * Socket address each node last sent us an authenticated message from. Later requests reuse it
+   * instead of re-selecting a family from the ENR, so a peer that reached us over one family stays
+   * on it. Written only on inbound traffic: an outgoing handshake proves nothing about the address.
+   *
+   * BOUNDED: same bounds as the session cache
+   */
+  private confirmedAddrs: LRUCache<NodeId, Multiaddr>;
+
+  /**
    * Id for the next lookup that we start
    */
   private nextLookupId: number;
@@ -197,6 +208,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
     this.activeRequests = new Map();
     this.activeNodesResponses = new Map();
     this.connectedPeers = new Map();
+    this.confirmedAddrs = new LRUCache({max: config.sessionCacheCapacity, ttl: config.sessionTimeout});
     this.nextLookupId = 1;
     this.ipMode = this.sessionService.transport.ipMode;
     this.addrVotes = {
@@ -282,6 +294,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
       clearInterval(intervalId);
     }
     this.connectedPeers.clear();
+    this.confirmedAddrs.clear();
     this.sessionService.off("established", this.onEstablished);
     this.sessionService.off("request", this.handleRpcRequest);
     this.sessionService.off("response", this.handleRpcResponse);
@@ -404,7 +417,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
    * Send FINDNODE message to remote and returns response
    */
   async sendFindNode(remote: ENR | Multiaddr, distances: number[]): Promise<ENR[]> {
-    const contact = createNodeContact(remote, this.ipMode);
+    const contact = this.contactFor(remote);
     const request = createFindNodeMessage(distances);
 
     return await new Promise((resolve, reject) => {
@@ -423,7 +436,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
    * Send TALKREQ message to dstId and returns response
    */
   async sendTalkReq(remote: ENR | Multiaddr, payload: Uint8Array, protocol: string | Uint8Array): Promise<Uint8Array> {
-    const contact = createNodeContact(remote, this.ipMode);
+    const contact = this.contactFor(remote);
     const request = createTalkRequestMessage(payload, protocol);
 
     return await new Promise((resolve, reject) => {
@@ -456,8 +469,8 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
   /**
    * Sends a PING request to a node and returns response
    */
-  async sendPing(nodeAddr: ENR | Multiaddr): Promise<PongResponse> {
-    const contact = createNodeContact(nodeAddr, this.ipMode);
+  async sendPing(nodeAddr: ENR | Multiaddr, opts?: {preferFamily?: 4 | 6; probe?: boolean}): Promise<PongResponse> {
+    const contact = this.contactFor(nodeAddr, opts?.preferFamily);
     const request = createPingMessage(this.enr.seq);
 
     return await new Promise((resolve, reject) => {
@@ -467,9 +480,28 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
           resolve: resolve as (val: PongResponse) => void,
         },
         contact,
+        probe: opts?.probe,
         request,
       });
     });
+  }
+
+  /**
+   * Builds the contact for a remote. An explicit family wins, then the address the node last sent
+   * us an authenticated message from, then the configured dual-stack preference.
+   */
+  private contactFor(remote: ENR | Multiaddr, preferFamily?: 4 | 6): NodeContact {
+    if (isMultiaddr(remote)) {
+      return createNodeContact(remote, this.ipMode);
+    }
+    if (preferFamily !== undefined) {
+      return createNodeContact(remote, this.ipMode, preferFamily);
+    }
+    const confirmedAddr = this.confirmedAddrs.get(remote.nodeId);
+    if (confirmedAddr) {
+      return createNodeContactAt(remote, confirmedAddr);
+    }
+    return createNodeContact(remote, this.ipMode, this.config.dualStackPreferredFamily ?? 4);
   }
 
   /**
@@ -568,7 +600,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
     }
 
     this.sendRpcRequest({
-      contact: createNodeContact(enr, this.ipMode),
+      contact: this.contactFor(enr),
       lookupId,
       request,
     });
@@ -589,7 +621,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
     const nodeAddr = getNodeAddress(activeRequest.contact);
     log("Sending %s to node: %o", MessageType[activeRequest.request.type], nodeAddr);
     try {
-      this.sessionService.sendRequest(activeRequest.contact, activeRequest.request);
+      this.sessionService.sendRequest(activeRequest.contact, activeRequest.request, {probe: activeRequest.probe});
       this.metrics?.sentMessageCount.inc({type: MessageType[activeRequest.request.type]});
     } catch (e) {
       this.activeRequests.delete(bytesToBigint(activeRequest.request.id));
@@ -692,7 +724,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
             ) {
               const enr = newStatus.enr;
               setTimeout(() => {
-                this.sendPing(enr).catch((e) =>
+                this.sendPing(enr, {preferFamily: 6, probe: true}).catch((e) =>
                   log("Error pinging peer for IP vote %o: %s", enr, (e as Error).message)
                 );
               }, 0);
@@ -731,6 +763,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
         }
         clearInterval(this.connectedPeers.get(nodeId) as NodeJS.Timeout);
         this.connectedPeers.delete(nodeId);
+        this.confirmedAddrs.delete(nodeId);
         break;
       }
     }
@@ -840,6 +873,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
   private handleRpcRequest = (nodeAddr: INodeAddress, request: RequestMessage): void => {
     const requestType = MessageType[request.type];
     this.metrics?.rcvdMessageCount.inc({type: requestType});
+    this.confirmedAddrs.set(nodeAddr.nodeId, nodeAddr.socketAddr);
 
     try {
       switch (request.type) {
@@ -866,7 +900,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
     // check if we need to update the known ENR
     const entry = this.kbuckets.getWithPending(nodeAddr.nodeId);
     if (entry && entry.value.seq < message.enrSeq) {
-      this.requestEnr(createNodeContact(entry.value, this.ipMode));
+      this.requestEnr(this.contactFor(entry.value));
     }
 
     const ipUDP = multiaddrToSocketAddress(nodeAddr.socketAddr);
@@ -980,6 +1014,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
       );
       return;
     }
+    this.confirmedAddrs.set(nodeAddr.nodeId, nodeAddr.socketAddr);
 
     // Check that the response type matches the request
     if (!requestMatchesResponse(activeRequest.request, response)) {
@@ -1104,11 +1139,12 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
    */
   private rpcFailure = (rpcId: RequestId, error: RequestErrorType): void => {
     log("RPC error, removing request. Reason: %s, id %s", RequestErrorType[error], rpcId);
+    this.metrics?.requestFailedCount.inc({reason: RequestErrorType[error]});
     const req = this.activeRequests.get(bytesToBigint(rpcId));
     if (!req) {
       return;
     }
-    const {request, contact, lookupId, callbackPromise} = req;
+    const {request, contact, lookupId, callbackPromise, probe} = req;
     this.activeRequests.delete(bytesToBigint(request.id));
 
     const nodeId = getNodeId(contact);
@@ -1143,8 +1179,10 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
       }
     }
 
-    // report the node as being disconnected
-    this.connectionUpdated(nodeId, {type: ConnectionStatusType.Disconnected});
+    // report the node as being disconnected, unless the request was only a probe
+    if (!probe) {
+      this.connectionUpdated(nodeId, {type: ConnectionStatusType.Disconnected});
+    }
 
     // If this is initiated by the user, return the error on the callback.
     callbackPromise?.reject(new CodeError("RPC failure", RequestErrorType[error]));
