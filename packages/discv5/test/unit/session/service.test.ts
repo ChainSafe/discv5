@@ -4,10 +4,15 @@ import {hexToBytes} from "ethereum-cryptography/utils.js";
 import {afterEach, beforeEach, describe, expect, it} from "vitest";
 import {defaultConfig} from "../../../src/config/index.js";
 import {createKeypair} from "../../../src/keypair/index.js";
-import {createFindNodeMessage} from "../../../src/message/index.js";
+import {
+  type IFindNodeMessage,
+  MessageType,
+  createFindNodeMessage,
+  createNodesMessage,
+} from "../../../src/message/index.js";
 import {type IPacket, PacketType, createWhoAreYouPacket} from "../../../src/packet/index.js";
 import {SessionService} from "../../../src/session/index.js";
-import {createNodeContact} from "../../../src/session/nodeInfo.js";
+import {INodeContactType, type NodeContact, createNodeContact} from "../../../src/session/nodeInfo.js";
 import {UDPTransportService} from "../../../src/transport/index.js";
 
 describe("session service", () => {
@@ -85,6 +90,47 @@ describe("session service", () => {
     );
     service0.sendRequest(createNodeContact(enr1.toENR(), {ip4: true, ip6: true}), createFindNodeMessage([0]));
     await Promise.all([receivedRandom, receivedWhoAreYou, establishedSession, receivedMsg]);
+  });
+  it("should not establish a session when the requested ENR belongs to another node", async () => {
+    // Endpoint leniency must not extend to a record of another node.
+    await service0.stop();
+    service0 = new SessionService({...defaultConfig, allowUnverifiedSessions: true}, enr0, kp0, transport0);
+    await service0.start();
+
+    const enr2 = SignableENR.createV4(
+      hexToBytes("4f7e4c57d1d4fb1d6b0a6d8a2c4b4f0f1e5d6c7b8a99a0b1c2d3e4f5a6b7c8d9")
+    ).toENR();
+
+    service1.on("whoAreYouRequest", (nodeAddr, authTag) => {
+      service1.sendChallenge(nodeAddr, authTag, enr0.toENR());
+    });
+    // Answer the first request with no nodes, and the ENR request (distance 0) with the record of another node
+    const sentForeignEnr = new Promise<void>((resolve) =>
+      service1.on("request", (nodeAddr, request) => {
+        if (request.type !== MessageType.FINDNODE) return;
+        if ((request as IFindNodeMessage).distances[0] === 0) {
+          service1.sendResponse(nodeAddr, createNodesMessage(request.id, 1, [enr2]));
+          resolve();
+        } else {
+          service1.sendResponse(nodeAddr, createNodesMessage(request.id, 1, []));
+        }
+      })
+    );
+    let established = false;
+    service0.on("established", () => {
+      established = true;
+    });
+
+    // Dial node 1 without its record, so service0 asks for it after the handshake
+    const contact: NodeContact = {
+      nodeAddress: {nodeId: enr1.nodeId, socketAddr: addr1},
+      publicKey: createKeypair({publicKey: kp1.publicKey, type: "secp256k1"}),
+      type: INodeContactType.Raw,
+    };
+    service0.sendRequest(contact, createFindNodeMessage([1]));
+    await sentForeignEnr;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(established).to.equal(false);
   });
   it("receiver should drop WhoAreYou packets from destinations without existing pending requests", async () => {
     void transport0.send(addr1, enr1.nodeId, createWhoAreYouPacket(Buffer.alloc(12), BigInt(0)));
