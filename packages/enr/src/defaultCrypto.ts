@@ -16,7 +16,8 @@ export function sign(privKey: Uint8Array, msg: Uint8Array): Uint8Array {
 }
 
 export function verify(pubKey: Uint8Array, msg: Uint8Array, sig: Uint8Array): boolean {
-  return secp256k1.verify(sig, hash(msg), pubKey);
+  // The signature is the 64-byte concatenation of r and s
+  return secp256k1.verify(sig, hash(msg), pubKey, {format: "compact"});
 }
 
 function uncompressPublicKey(pubKey: Uint8Array): Uint8Array {
