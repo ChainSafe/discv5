@@ -86,6 +86,28 @@ describe("session service", () => {
     service0.sendRequest(createNodeContact(enr1.toENR(), {ip4: true, ip6: true}), createFindNodeMessage([0]));
     await Promise.all([receivedRandom, receivedWhoAreYou, establishedSession, receivedMsg]);
   });
+  it("should negotiate a session with a node dialed by a multiaddr with a peer id", async () => {
+    service1.on("whoAreYouRequest", (nodeAddr, authTag) => {
+      service1.sendChallenge(nodeAddr, authTag, enr0.toENR());
+    });
+    const establishedSession = new Promise<void>((resolve) =>
+      service1.once("established", (_, enr) => {
+        expect(enr.encode()).to.deep.equal(enr0.encode());
+        resolve();
+      })
+    );
+    const receivedMsg = new Promise<void>((resolve) =>
+      service1.once("request", () => {
+        resolve();
+      })
+    );
+    const contact = createNodeContact(multiaddr(`${addr1.toString()}/p2p/${enr1.peerId.toString()}`), {
+      ip4: true,
+      ip6: true,
+    });
+    service0.sendRequest(contact, createFindNodeMessage([0]));
+    await Promise.all([establishedSession, receivedMsg]);
+  });
   it("receiver should drop WhoAreYou packets from destinations without existing pending requests", async () => {
     void transport0.send(addr1, enr1.nodeId, createWhoAreYouPacket(Buffer.alloc(12), BigInt(0)));
     transport0.on("packet", () => expect.fail("transport0 should not receive any packets"));

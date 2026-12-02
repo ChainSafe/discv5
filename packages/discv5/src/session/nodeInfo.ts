@@ -87,7 +87,8 @@ export function createNodeContact(input: ENR | Multiaddr, ipMode: IPMode): NodeC
     return {
       nodeAddress: {
         nodeId,
-        socketAddr: input,
+        // Keep only the UDP socket address: packets from the node arrive from it without the /p2p component
+        socketAddr: input.decapsulateCode(421),
       },
       publicKey: keypair,
       type: INodeContactType.Raw,
