@@ -650,6 +650,14 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
           const enr = message.enrs.pop();
 
           if (enr) {
+            // The requested distance is 0, so the record must belong to the session's node.
+            // allowUnverifiedSessions only waives a mismatched endpoint, not a foreign record.
+            if (enr.nodeId !== nodeAddr.nodeId) {
+              log("ENR response contains the record of another node. Dropping session with %o", nodeAddr);
+              this.failSession(nodeAddr, RequestErrorType.InvalidRemoteENR, true);
+              return;
+            }
+
             // Verify the ENR endpoint matches observed node address
             const verified = this.verifyEnr(enr, nodeAddr);
 
