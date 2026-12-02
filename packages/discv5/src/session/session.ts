@@ -32,6 +32,7 @@ interface ISessionOpts {
 }
 
 const ERR_NO_ENR = "No available session ENR";
+const ERR_ENR_NODE_ID = "Handshake record node id does not match the source node id";
 export const ERR_INVALID_SIG = "Invalid signature";
 
 /**
@@ -90,6 +91,11 @@ export class Session {
       enr = challenge.remoteEnr;
     } else {
       throw new Error(ERR_NO_ENR);
+    }
+
+    // the record must belong to the node that sent the handshake
+    if (enr.nodeId !== remoteId) {
+      throw new Error(ERR_ENR_NODE_ID);
     }
 
     // verify the auth header nonce
