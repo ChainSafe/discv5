@@ -1,6 +1,9 @@
+import * as Rlp from "@ethereumjs/rlp";
 import {generateKeyPair} from "@libp2p/crypto/keys";
 import {peerIdFromString} from "@libp2p/peer-id";
 import {multiaddr} from "@multiformats/multiaddr";
+import {keccak256} from "ethereum-cryptography/keccak.js";
+import {secp256k1} from "ethereum-cryptography/secp256k1.js";
 import {bytesToHex, hexToBytes, utf8ToBytes} from "ethereum-cryptography/utils.js";
 import {beforeEach, describe, expect, it} from "vitest";
 import {type BaseENR, ENR, SignableENR, getV4Crypto} from "../../src/index.js";
@@ -333,5 +336,85 @@ describe("ENR fuzzing testcases", () => {
     } catch (e: any) {
       expect(e.message).to.equal("invalid RLP (safeSlice): end slice of Uint8Array out-of-bounds");
     }
+  });
+});
+
+describe("EIP-778 record rules", () => {
+  const privateKey = hexToBytes("b71c71a67e1177ad4e901695e1b4b9ee17ae16c6668d313eac2f96dbcda3f291");
+  const id: [Uint8Array, Uint8Array] = [utf8ToBytes("id"), utf8ToBytes("v4")];
+  const key: [Uint8Array, Uint8Array] = [utf8ToBytes("secp256k1"), getV4Crypto().publicKey(privateKey)];
+
+  /** Sign `[seq, k, v, ...]` and return the encoded record `[signature, seq, k, v, ...]` */
+  function record(seq: Uint8Array, pairs: [Uint8Array, Uint8Array][], der = false): Uint8Array {
+    const content = [seq, ...pairs.flat()];
+    const signature = secp256k1.sign(keccak256(Rlp.encode(content)), privateKey);
+    return Rlp.encode([der ? signature.toDERRawBytes() : signature.toCompactRawBytes(), ...content]);
+  }
+
+  /** A record with one more pair, whose value pads the record to `size` bytes */
+  function recordOfSize(size: number): Uint8Array {
+    for (let pad = 0; pad < size; pad++) {
+      const encoded = record(Uint8Array.of(1), [id, key, [utf8ToBytes("z"), new Uint8Array(pad)]]);
+      if (encoded.length === size) return encoded;
+    }
+    throw new Error(`no record of ${size} bytes`);
+  }
+
+  it("should accept a record of 300 bytes and encode it again", () => {
+    const encoded = recordOfSize(300);
+    expect(bytesToHex(ENR.decodeFromValues(Rlp.decode(encoded) as Uint8Array[]).encode())).to.equal(
+      bytesToHex(encoded)
+    );
+  });
+
+  it("should reject a record of more than 300 bytes", () => {
+    expect(() => ENR.decode(recordOfSize(301))).to.throw("Decoded ENR must be at most 300 bytes");
+  });
+
+  it("should reject keys out of order", () => {
+    expect(() => ENR.decode(record(Uint8Array.of(1), [key, id]))).to.throw(
+      "Decoded ENR keys must be sorted and unique"
+    );
+  });
+
+  it("should reject a repeated key", () => {
+    expect(() => ENR.decode(record(Uint8Array.of(1), [id, id, key]))).to.throw(
+      "Decoded ENR keys must be sorted and unique"
+    );
+  });
+
+  it("should reject a sequence number with a leading zero", () => {
+    expect(() => ENR.decode(record(Uint8Array.of(0, 1), [id, key]))).to.throw(
+      "Decoded ENR invalid sequence number: must be a canonical 64-bit integer"
+    );
+  });
+
+  it("should reject a sequence number above 64 bits", () => {
+    expect(() => ENR.decode(record(Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 0, 0), [id, key]))).to.throw(
+      "Decoded ENR invalid sequence number: must be a canonical 64-bit integer"
+    );
+  });
+
+  it("should reject a DER signature", () => {
+    expect(() => ENR.decode(record(Uint8Array.of(1), [id, key], true))).to.throw("Unable to verify enr signature");
+  });
+
+  it("should encode the largest sequence number again", () => {
+    const encoded = record(hexToBytes("ffffffffffffffff"), [id, key]);
+    const enr = ENR.decodeFromValues(Rlp.decode(encoded) as Uint8Array[]);
+    expect(enr.seq).to.equal(BigInt("0xffffffffffffffff"));
+    expect(bytesToHex(enr.encode())).to.equal(bytesToHex(encoded));
+  });
+
+  it("should encode keys in byte order again", () => {
+    // "Z" (0x5a) sorts before "a" (0x61) by bytes, but not in the locale order
+    const encoded = record(Uint8Array.of(1), [
+      [utf8ToBytes("Z"), Uint8Array.of(1)],
+      [utf8ToBytes("a"), Uint8Array.of(2)],
+      id,
+      key,
+    ]);
+    const enr = ENR.decodeFromValues(Rlp.decode(encoded) as Uint8Array[]);
+    expect(bytesToHex(enr.encode())).to.equal(bytesToHex(encoded));
   });
 });

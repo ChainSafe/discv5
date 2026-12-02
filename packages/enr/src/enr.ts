@@ -6,7 +6,7 @@ import {ERR_INVALID_ID, MAX_RECORD_SIZE} from "./constants.js";
 import {getV4Crypto} from "./crypto.js";
 import {createPeerIdFromPublicKey} from "./peerId.js";
 import type {ENRKey, ENRValue, NodeId, SequenceNumber} from "./types.js";
-import {bytesToBigint, fromBase64url, toBase64url, toNewUint8Array} from "./util.js";
+import {bigintToBytes, bytesToBigint, fromBase64url, toBase64url, toNewUint8Array} from "./util.js";
 
 const ip4 = registry.getProtocol("ip4");
 const ip6 = registry.getProtocol("ip6");
@@ -90,16 +90,28 @@ export function sign(id: IDScheme, data: Uint8Array, privateKey: Uint8Array): Ui
   }
 }
 
+/** Compare two byte arrays in lexicographic order */
+function compareBytes(a: Uint8Array, b: Uint8Array): number {
+  const length = Math.min(a.length, b.length);
+  for (let i = 0; i < length; i++) {
+    if (a[i] !== b[i]) {
+      return a[i] - b[i];
+    }
+  }
+  return a.length - b.length;
+}
+
 export function encodeToValues(
   kvs: ReadonlyMap<ENRKey, ENRValue>,
   seq: SequenceNumber,
   signature?: Uint8Array
 ): (ENRKey | ENRValue | number)[] {
-  // sort keys and flatten into [k, v, k, v, ...]
+  // sort keys by their bytes and flatten into [k, v, k, v, ...]
   const content: Array<ENRKey | ENRValue | number> = Array.from(kvs.keys())
-    .sort((a, b) => a.localeCompare(b))
+    .sort((a, b) => compareBytes(utf8ToBytes(a), utf8ToBytes(b)))
     .flatMap((k) => [k, kvs.get(k)] as [ENRKey, ENRValue]);
-  content.unshift(Number(seq));
+  // keep every bit of the 64-bit sequence number, which a Number cannot hold
+  content.unshift(seq === BigInt(0) ? new Uint8Array(0) : bigintToBytes(seq));
   if (signature) {
     content.unshift(signature);
   }
@@ -108,8 +120,8 @@ export function encodeToValues(
 
 export function encode(kvs: ReadonlyMap<ENRKey, ENRValue>, seq: SequenceNumber, signature: Uint8Array): Uint8Array {
   const encoded = Rlp.encode(encodeToValues(kvs, seq, signature));
-  if (encoded.length >= MAX_RECORD_SIZE) {
-    throw new Error("ENR must be less than 300 bytes");
+  if (encoded.length > MAX_RECORD_SIZE) {
+    throw new Error("ENR must be at most 300 bytes");
   }
   return encoded;
 }
@@ -129,12 +141,26 @@ export function decodeFromValues(decoded: Uint8Array[]): ENRData {
   if (!seq || Array.isArray(seq)) {
     throw new Error("Decoded ENR invalid sequence number: must be a byte array");
   }
+  // The sequence number is a 64-bit unsigned integer, encoded without leading zeros
+  if (seq.length > 8 || seq[0] === 0) {
+    throw new Error("Decoded ENR invalid sequence number: must be a canonical 64-bit integer");
+  }
+  if (Rlp.encode(decoded).length > MAX_RECORD_SIZE) {
+    throw new Error("Decoded ENR must be at most 300 bytes");
+  }
 
   const kvs = new Map<ENRKey, ENRValue>();
   const signed: Uint8Array[] = [seq];
   for (let i = 2; i < decoded.length; i += 2) {
     const k = decoded[i];
     const v = decoded[i + 1];
+    if (Array.isArray(k)) {
+      throw new Error("Decoded ENR invalid key: must be a byte array");
+    }
+    // The key/value pairs must be sorted by key and must be unique
+    if (i > 2 && compareBytes(decoded[i - 2], k) >= 0) {
+      throw new Error("Decoded ENR keys must be sorted and unique");
+    }
     kvs.set(bytesToUtf8(k), v);
     signed.push(k, v);
   }
