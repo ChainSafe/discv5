@@ -521,7 +521,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
     return false;
   }
 
-  private maybeUpdateLocalEnrFromVote(voter: NodeId, observedAddr: SocketAddress): void {
+  private maybeUpdateLocalEnrFromVote(voter: INodeAddress, observedAddr: SocketAddress): void {
     // Normalize IPv4-mapped IPv6 addresses (::ffff:x.x.x.x) to IPv4.
     // Remote peers may report our IPv4 address in IPv4-mapped format,
     // which would pollute the IPv6 vote pool and prevent real IPv6 votes
@@ -533,7 +533,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
       return;
     }
 
-    const isWinningVote = votes.addVote(voter, normalizedAddr);
+    const isWinningVote = votes.addVote(voter.nodeId, normalizedAddr, multiaddrToSocketAddress(voter.socketAddr).ip);
     if (!isWinningVote) {
       return;
     }
@@ -1020,7 +1020,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
     log("Received a PONG response from %o", nodeAddr);
 
     if (this.config.enrUpdate) {
-      this.maybeUpdateLocalEnrFromVote(nodeAddr.nodeId, message.addr);
+      this.maybeUpdateLocalEnrFromVote(nodeAddr, message.addr);
     }
 
     // Check if we need to request a new ENR
