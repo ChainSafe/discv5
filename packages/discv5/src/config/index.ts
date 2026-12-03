@@ -13,7 +13,8 @@ export type IDiscv5Config = ISessionConfig &
      */
     enrUpdate: boolean;
     /**
-     * The minimum number of peer's who agree on an external IP port before updating the local ENR.
+     * The number of peers that must agree on an external endpoint before updating the local ENR.
+     * Each source IPv4 address or IPv6 /64 contributes at most one vote.
      */
     addrVotesToUpdateEnr: number;
   };
