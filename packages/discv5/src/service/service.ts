@@ -44,13 +44,7 @@ import {type IDiscv5Metrics, type MetricsRegister, createDiscv5Metrics} from "..
 import {MAX_PACKET_SIZE} from "../packet/index.js";
 import {RateLimiter, type RateLimiterOpts} from "../rateLimit/index.js";
 import {ConnectionDirection, RequestErrorType, ResponseErrorType, SessionService} from "../session/index.js";
-import {
-  type INodeAddress,
-  type NodeContact,
-  createNodeContact,
-  getNodeAddress,
-  getNodeId,
-} from "../session/nodeInfo.js";
+import {type INodeAddress, type NodeContact, createNodeContact, getNodeAddress} from "../session/nodeInfo.js";
 import {type BindAddrs, type IPMode, type ITransportService, UDPTransportService} from "../transport/index.js";
 import {CodeError} from "../util/index.js";
 import {
@@ -739,7 +733,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
   /**
    * Processes discovered peers from a query
    */
-  private discovered(srcId: NodeId, enrs: ENR[], lookupId?: number): void {
+  private discovered(responder: INodeAddress, enrs: ENR[], lookupId?: number): void {
     const localId = this.enr.nodeId;
     const others: ENR[] = [];
     for (const enr of enrs) {
@@ -749,7 +743,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
 
       // send the discovered event
       //if (this.config.reportDiscoveredPeers)
-      this.emit("discovered", enr);
+      this.emit("discovered", enr, responder.socketAddr);
 
       // ignore peers that don't pass the table filter
       // if (this.config.tableFilter(enr)) {}
@@ -782,9 +776,9 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
             lookup.untrustedEnrs[enrNodeId] = enr;
           }
         }
-        log("%d peers found for lookup Id: %d, Node: %s", others.length, lookupId, srcId);
+        log("%d peers found for lookup Id: %d, Node: %s", others.length, lookupId, responder.nodeId);
         lookup.onSuccess(
-          srcId,
+          responder.nodeId,
           others.map((enr) => enr.nodeId)
         );
       }
@@ -1085,7 +1079,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
 
     this.activeNodesResponses.delete(bytesToBigint(message.id));
 
-    this.discovered(nodeAddr.nodeId, message.enrs, lookupId);
+    this.discovered(nodeAddr, message.enrs, lookupId);
 
     return true;
   }
@@ -1111,7 +1105,8 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
     const {request, contact, lookupId, callbackPromise} = req;
     this.activeRequests.delete(bytesToBigint(request.id));
 
-    const nodeId = getNodeId(contact);
+    const nodeAddr = getNodeAddress(contact);
+    const {nodeId} = nodeAddr;
     // If a failed FindNodes Request, ensure we haven't partially received responses.
     // If so, process the partially found nodes
     if (request.type === MessageType.FINDNODE) {
@@ -1122,7 +1117,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
         if (nodesResponse.enrs.length) {
           log("NODES response failed, but was partially processed from Node: %s", nodeId);
           // If its a query, mark it as a success, to process the partial collection of its peers
-          this.discovered(nodeId, nodesResponse.enrs, lookupId);
+          this.discovered(nodeAddr, nodesResponse.enrs, lookupId);
         }
       } else {
         // There was no partially downloaded nodes, inform the lookup of the failure if its part of a query
