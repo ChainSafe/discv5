@@ -19,9 +19,9 @@ export interface IDiscv5Events {
   /**
    * A node has been discovered from a FINDNODES request.
    *
-   * The ENR of the node is returned.
+   * The responder is the observed UDP address of the peer that supplied the record.
    */
-  discovered: (enr: ENR) => void;
+  discovered: (enr: ENR, responder: Multiaddr) => void;
   /**
    * A new ENR was added to the routing table
    */
