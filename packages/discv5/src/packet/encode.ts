@@ -131,9 +131,10 @@ export function decodeHeader(srcId: string, maskingIv: Uint8Array, data: Uint8Ar
 // authdata
 
 export function encodeWhoAreYouAuthdata(authdata: IWhoAreYouAuthdata): Uint8Array {
-  // Pad sequence to 8 bytes
+  // Left-pad sequence to 8 bytes (big-endian uint64)
   const seqBytes = new Uint8Array(8);
-  seqBytes.set(bigintToBytes(authdata.enrSeq), 0);
+  const enrSeqBytes = bigintToBytes(authdata.enrSeq);
+  seqBytes.set(enrSeqBytes, 8 - enrSeqBytes.length);
   return concatBytes(authdata.idNonce, seqBytes);
 }
 
