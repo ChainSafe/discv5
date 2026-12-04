@@ -166,6 +166,14 @@ describe("get/set SocketAddress on ENR", () => {
     }
   });
 
+  it("ignores an ip value that is a list from a remote ENR", () => {
+    const enr = SignableENR.createV4(generateKeypair("secp256k1").privateKey);
+    enr.set("ip", [1, 2, 3, 4].map((octet) => Uint8Array.from([octet])) as unknown as Uint8Array);
+    enr.set("udp", Uint8Array.from([0x76, 0x5f]));
+
+    expect(getSocketAddressOnENR(enr, {ip4: true, ip6: false})).to.be.undefined;
+  });
+
   it("returns the requested family from the ENR", () => {
     const addr4: SocketAddress = {
       ip: {
