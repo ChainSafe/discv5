@@ -551,7 +551,7 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
       // Notify application
       // The session established here are from WHOAREYOU packets that we sent.
       // This occurs when a node established a connection with us.
-      this.emit("established", nodeAddr, enr, ConnectionDirection.Outgoing, verified);
+      this.emit("established", nodeAddr, enr, ConnectionDirection.Incoming, verified);
 
       this.newSession(nodeAddr, session);
 

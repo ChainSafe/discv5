@@ -6,7 +6,7 @@ import {defaultConfig} from "../../../src/config/index.js";
 import {createKeypair} from "../../../src/keypair/index.js";
 import {createFindNodeMessage} from "../../../src/message/index.js";
 import {type IPacket, PacketType, createWhoAreYouPacket} from "../../../src/packet/index.js";
-import {SessionService} from "../../../src/session/index.js";
+import {ConnectionDirection, SessionService} from "../../../src/session/index.js";
 import {createNodeContact} from "../../../src/session/nodeInfo.js";
 import {UDPTransportService} from "../../../src/transport/index.js";
 
@@ -72,11 +72,14 @@ describe("session service", () => {
     service1.on("whoAreYouRequest", (nodeAddr, authTag) => {
       service1.sendChallenge(nodeAddr, authTag, enr0.toENR());
     });
-    const establishedSession = new Promise<void>((resolve) =>
-      service1.once("established", (_, enr) => {
+    const establishedSession = new Promise<ConnectionDirection>((resolve) =>
+      service1.once("established", (_, enr, direction) => {
         expect(enr.encode()).to.deep.equal(enr0.encode());
-        resolve();
+        resolve(direction);
       })
+    );
+    const establishedOutgoingSession = new Promise<ConnectionDirection>((resolve) =>
+      service0.once("established", (_, _enr, direction) => resolve(direction))
     );
     const receivedMsg = new Promise<void>((resolve) =>
       service1.once("request", () => {
@@ -84,7 +87,15 @@ describe("session service", () => {
       })
     );
     service0.sendRequest(createNodeContact(enr1.toENR(), {ip4: true, ip6: true}), createFindNodeMessage([0]));
-    await Promise.all([receivedRandom, receivedWhoAreYou, establishedSession, receivedMsg]);
+    const [, , receiverDirection, senderDirection] = await Promise.all([
+      receivedRandom,
+      receivedWhoAreYou,
+      establishedSession,
+      establishedOutgoingSession,
+      receivedMsg,
+    ]);
+    expect(receiverDirection).to.equal(ConnectionDirection.Incoming);
+    expect(senderDirection).to.equal(ConnectionDirection.Outgoing);
   });
   it("receiver should drop WhoAreYou packets from destinations without existing pending requests", async () => {
     void transport0.send(addr1, enr1.nodeId, createWhoAreYouPacket(Buffer.alloc(12), BigInt(0)));
