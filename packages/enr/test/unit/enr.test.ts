@@ -102,6 +102,43 @@ describe("ENR multiaddr support", () => {
     });
   });
 
+  describe("ip values", () => {
+    beforeEach(() => {
+      record.udp = 30303;
+      record.tcp = 30303;
+      record.udp6 = 30303;
+      record.tcp6 = 30303;
+    });
+
+    it("should ignore an ip value that is not 4 bytes", () => {
+      for (const ip of [new Uint8Array(), new Uint8Array(3), new Uint8Array(5), new Uint8Array(16)]) {
+        record.set("ip", ip);
+
+        expect(record.ip).to.be.undefined;
+        expect(record.getLocationMultiaddr("udp4")).to.be.undefined;
+        expect(record.getLocationMultiaddr("tcp")).to.be.undefined;
+      }
+    });
+
+    it("should ignore an ip6 value that is not 16 bytes", () => {
+      record.ip = "127.0.0.1";
+      for (const ip6 of [new Uint8Array(), new Uint8Array(4), new Uint8Array(15), new Uint8Array(17)]) {
+        record.set("ip6", ip6);
+
+        expect(record.ip6).to.be.undefined;
+        expect(record.getLocationMultiaddr("udp6")).to.be.undefined;
+        expect(record.getLocationMultiaddr("tcp")?.toString()).to.equal("/ip4/127.0.0.1/tcp/30303");
+      }
+    });
+
+    it("should ignore an ip value that is a list", () => {
+      record.set("ip", [new Uint8Array(4)] as unknown as Uint8Array);
+
+      expect(record.ip).to.be.undefined;
+      expect(record.getLocationMultiaddr("udp")).to.be.undefined;
+    });
+  });
+
   it("should get / set UDP multiaddr", () => {
     const multi0 = multiaddr("/ip4/127.0.0.1/udp/30303");
     const components0 = multi0.getComponents();

@@ -9,6 +9,9 @@ export type SocketAddress = {
 };
 
 export function ipFromBytes(bytes: Uint8Array): Ip | undefined {
+  if (!(bytes instanceof Uint8Array)) {
+    return undefined;
+  }
   // https://github.com/sigp/discv5/blob/517eb3f0c5e5b347d8fe6c2973e1698f89e83524/src/rpc.rs#L429
   switch (bytes.length) {
     case 4:
