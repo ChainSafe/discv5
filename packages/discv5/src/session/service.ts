@@ -55,6 +55,11 @@ import {
 
 const log = debug("discv5:sessionService");
 
+/** A challenge we sent, with the socket address we added an expected response for */
+interface IActiveChallenge extends IChallenge {
+  socketAddr: Multiaddr;
+}
+
 export interface SessionServiceOpts {
   enr: ENR;
   keypair: IKeypair;
@@ -133,7 +138,7 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
    *
    * Keyed by NodeAddressString
    */
-  private activeChallenges: LRUCache<NodeAddressString, IChallenge>;
+  private activeChallenges: LRUCache<NodeAddressString, IActiveChallenge>;
 
   /**
    * Established sessions with peers.
@@ -163,7 +168,13 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
     );
     this.activeRequestsNonceMapping = new Map();
     this.pendingRequests = new Map();
-    this.activeChallenges = new LRUCache({max: config.sessionCacheCapacity, ttl: config.requestTimeout * 2});
+    this.activeChallenges = new LRUCache({
+      // Every challenge added an expected response when it was sent, drop it once the challenge is gone
+      dispose: (challenge) => this.removeExpectedResponse(challenge.socketAddr),
+      max: config.sessionCacheCapacity,
+      ttl: config.requestTimeout * 2,
+      ttlAutopurge: true,
+    });
     this.sessions = new LRUCache({max: config.sessionCacheCapacity, ttl: config.sessionTimeout});
     this.ipMode = this.transport.ipMode;
   }
@@ -303,7 +314,11 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
     this.addExpectedResponse(nodeAddr.socketAddr);
     this.send(nodeAddr, packet);
 
-    this.activeChallenges.set(nodeAddrStr, {data: challengeData, remoteEnr: remoteEnr ?? undefined});
+    this.activeChallenges.set(nodeAddrStr, {
+      data: challengeData,
+      remoteEnr: remoteEnr ?? undefined,
+      socketAddr: nodeAddr.socketAddr,
+    });
   }
 
   processInboundPacket = (src: Multiaddr, packet: IPacket): void => {
@@ -565,6 +580,8 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
     } catch (e) {
       if ((e as Error).name === ERR_INVALID_SIG) {
         log("Authentication header contained invalid signature. Ignoring packet from: %o", nodeAddr);
+        // The challenge is still pending, restore the expected response removed when it was deleted
+        this.addExpectedResponse(challenge.socketAddr);
         this.activeChallenges.set(nodeAddrStr, challenge);
       } else {
         log("Invalid Authentication header. Dropping session. %s", e);

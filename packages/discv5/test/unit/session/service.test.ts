@@ -93,4 +93,39 @@ describe("session service", () => {
   it("should only accept WhoAreYou packets from destinations with existing pending requests", async () => {
     // TODO implement or delete this
   });
+
+  it("should remove the expected response of a challenge once the handshake completes", async () => {
+    const expectedResponses = countExpectedResponses(transport1);
+    service1.on("whoAreYouRequest", (nodeAddr, authTag) => {
+      service1.sendChallenge(nodeAddr, authTag, enr0.toENR());
+      expect(expectedResponses.get("127.0.0.1")).to.equal(1);
+    });
+    const establishedSession = new Promise<void>((resolve) => service1.once("established", () => resolve()));
+    service0.sendRequest(createNodeContact(enr1.toENR(), {ip4: true, ip6: true}), createFindNodeMessage([0]));
+    await establishedSession;
+    expect(expectedResponses.get("127.0.0.1")).to.equal(0);
+  });
+
+  it("should remove the expected response of a challenge once it expires", async () => {
+    const addr2 = multiaddr("/ip4/127.0.0.1/udp/49022");
+    const transport2 = new UDPTransportService({bindAddrs: {ip4: addr2}, nodeId: enr1.nodeId});
+    const expectedResponses = countExpectedResponses(transport2);
+    const service2 = new SessionService({...defaultConfig, requestTimeout: 50}, enr1, kp1, transport2);
+    await service2.start();
+    try {
+      service2.sendChallenge({nodeId: enr0.nodeId, socketAddr: addr0}, new Uint8Array(12), null);
+      expect(expectedResponses.get("127.0.0.1")).to.equal(1);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(expectedResponses.get("127.0.0.1")).to.equal(0);
+    } finally {
+      await service2.stop();
+    }
+  });
 });
+
+function countExpectedResponses(transport: UDPTransportService): Map<string, number> {
+  const expectedResponses = new Map<string, number>();
+  transport.addExpectedResponse = (ip) => expectedResponses.set(ip, (expectedResponses.get(ip) ?? 0) + 1);
+  transport.removeExpectedResponse = (ip) => expectedResponses.set(ip, (expectedResponses.get(ip) ?? 0) - 1);
+  return expectedResponses;
+}
