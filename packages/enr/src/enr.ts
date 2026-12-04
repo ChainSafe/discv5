@@ -173,11 +173,15 @@ export function getIPValue(
   multifmtStr: "ip4" | "ip6"
 ): string | undefined {
   const raw = kvs.get(key);
-  if (raw) {
-    const protocol = multifmtStr === "ip4" ? ip4 : ip6;
-    return protocol.bytesToValue?.(toNewUint8Array(raw)) as string;
+  if (!isValidIPBytes(raw, multifmtStr === "ip6")) {
+    return undefined;
   }
-  return undefined;
+  const protocol = multifmtStr === "ip4" ? ip4 : ip6;
+  return protocol.bytesToValue?.(toNewUint8Array(raw)) as string;
+}
+
+function isValidIPBytes(raw: ENRValue | undefined, isIpv6: boolean): raw is Uint8Array {
+  return raw instanceof Uint8Array && raw.length === (isIpv6 ? 16 : 4);
 }
 
 export function getPortValue(kvs: ReadonlyMap<ENRKey, ENRValue>, key: string): number | undefined {
@@ -319,7 +323,7 @@ export abstract class BaseENR {
     }
     const isIpv6 = protocol.endsWith("6");
     const ipVal = this.kvs.get(isIpv6 ? "ip6" : "ip");
-    if (!ipVal) {
+    if (!isValidIPBytes(ipVal, isIpv6)) {
       return undefined;
     }
     const isUdp = protocol.startsWith("udp");
