@@ -55,6 +55,14 @@ export function normalizeIp(ip: Ip): Ip {
   return ip;
 }
 
+/**
+ * Whether a PONG from `sourceIp` may vote for `observedAddr` as our external address.
+ * The observed address must have a port and be in the same address family the PONG came from.
+ */
+export function isValidAddrVote(sourceIp: Ip, observedAddr: SocketAddress): boolean {
+  return observedAddr.port !== 0 && normalizeIp(sourceIp).type === normalizeIp(observedAddr.ip).type;
+}
+
 export function isEqualSocketAddress(s1: SocketAddress, s2: SocketAddress): boolean {
   if (s1.ip.type !== s2.ip.type) {
     return false;
