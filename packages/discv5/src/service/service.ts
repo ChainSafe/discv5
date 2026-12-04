@@ -553,6 +553,13 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
    * Request an external node's ENR
    */
   private requestEnr(contact: NodeContact): void {
+    const nodeId = getNodeId(contact);
+    for (const {contact: activeContact, request} of this.activeRequests.values()) {
+      if (isEnrRequest(request) && getNodeId(activeContact) === nodeId) {
+        log("ENR request to node: %s already in flight", nodeId);
+        return;
+      }
+    }
     this.sendRpcRequest({contact, request: createFindNodeMessage([0])});
   }
 
@@ -1149,4 +1156,9 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
     // If this is initiated by the user, return the error on the callback.
     callbackPromise?.reject(new CodeError("RPC failure", RequestErrorType[error]));
   };
+}
+
+/** A FINDNODE request for distance 0 only, which asks a node for its own ENR */
+function isEnrRequest(request: RequestMessage): boolean {
+  return request.type === MessageType.FINDNODE && request.distances.length === 1 && request.distances[0] === 0;
 }
