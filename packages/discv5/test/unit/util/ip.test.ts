@@ -9,6 +9,7 @@ import {
   getSocketAddressOnENRByFamily,
   isEqualSocketAddress,
   isIpv4MappedIpv6,
+  isValidAddrVote,
   multiaddrFromSocketAddress,
   multiaddrToSocketAddress,
   normalizeIp,
@@ -334,5 +335,32 @@ describe("normalizeIp", () => {
     const normalized = normalizeIp(ipv4);
     expect(normalized.type).to.equal(4);
     expect(Array.from(normalized.octets)).to.deep.equal([85, 246, 147, 78]);
+  });
+});
+
+describe("isValidAddrVote", () => {
+  const ip4: Ip = {octets: Uint8Array.from([1, 2, 3, 4]), type: 4};
+  const ip6: Ip = {octets: Uint8Array.from([0x20, 0x01, 0x0d, 0xb8, ...new Array<number>(11).fill(0), 1]), type: 6};
+  const ip4Mapped: Ip = {octets: Uint8Array.from([...new Array<number>(10).fill(0), 0xff, 0xff, 5, 6, 7, 8]), type: 6};
+
+  it("accepts an observed address of the source's family", () => {
+    expect(isValidAddrVote(ip4, {ip: ip4, port: 9000})).to.be.true;
+    expect(isValidAddrVote(ip6, {ip: ip6, port: 9000})).to.be.true;
+  });
+
+  it("treats IPv4-mapped IPv6 addresses as IPv4", () => {
+    expect(isValidAddrVote(ip4Mapped, {ip: ip4, port: 9000})).to.be.true;
+    expect(isValidAddrVote(ip4, {ip: ip4Mapped, port: 9000})).to.be.true;
+    expect(isValidAddrVote(ip4Mapped, {ip: ip6, port: 9000})).to.be.false;
+  });
+
+  it("rejects an observed address of the other family", () => {
+    expect(isValidAddrVote(ip4, {ip: ip6, port: 9000})).to.be.false;
+    expect(isValidAddrVote(ip6, {ip: ip4, port: 9000})).to.be.false;
+  });
+
+  it("rejects port 0", () => {
+    expect(isValidAddrVote(ip4, {ip: ip4, port: 0})).to.be.false;
+    expect(isValidAddrVote(ip6, {ip: ip6, port: 0})).to.be.false;
   });
 });

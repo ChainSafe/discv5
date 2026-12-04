@@ -59,6 +59,7 @@ import {
   getSocketAddressOnENR,
   getSocketAddressOnENRByFamily,
   isEqualSocketAddress,
+  isValidAddrVote,
   multiaddrFromSocketAddress,
   multiaddrToSocketAddress,
   normalizeIp,
@@ -1019,7 +1020,7 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
   private handlePong(nodeAddr: INodeAddress, activeRequest: IActiveRequest, message: IPongMessage): void {
     log("Received a PONG response from %o", nodeAddr);
 
-    if (this.config.enrUpdate) {
+    if (this.config.enrUpdate && isValidAddrVote(multiaddrToSocketAddress(nodeAddr.socketAddr).ip, message.addr)) {
       this.maybeUpdateLocalEnrFromVote(nodeAddr.nodeId, message.addr);
     }
 
