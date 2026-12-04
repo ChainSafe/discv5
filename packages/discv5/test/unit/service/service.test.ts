@@ -3,6 +3,7 @@ import {generateKeyPair} from "@libp2p/crypto/keys";
 import {multiaddr} from "@multiformats/multiaddr";
 import {afterEach, beforeEach, describe, expect, it} from "vitest";
 
+import {MessageType, type RequestMessage, createPingMessage} from "../../../src/message/index.js";
 import {Discv5} from "../../../src/service/service.js";
 
 describe("Discv5", async () => {
@@ -60,5 +61,30 @@ describe("Discv5", async () => {
     service0.addEnr(enr1.toENR());
     await service0.findNode(Buffer.alloc(32).toString("hex"));
     await service1.stop();
+  });
+
+  it("should request the ENR of a node once while a request is in flight", async () => {
+    const kp1 = await generateKeyPair("secp256k1");
+    const enr1 = SignableENR.createV4(kp1.raw);
+    enr1.ip = "127.0.0.1";
+    enr1.udp = 10361;
+    service0.addEnr(enr1.toENR());
+
+    const {sendRequest, sendResponse} = service0.sessionService;
+    const sentRequests: RequestMessage[] = [];
+    service0.sessionService.sendRequest = (_contact, request) => {
+      sentRequests.push(request);
+    };
+    service0.sessionService.sendResponse = () => undefined;
+    try {
+      const nodeAddr = {nodeId: enr1.nodeId, socketAddr: multiaddr("/ip4/127.0.0.1/udp/10361")};
+      for (let i = 0; i < 5; i++) {
+        service0.sessionService.emit("request", nodeAddr, createPingMessage(enr1.seq + 1n));
+      }
+      expect(sentRequests.filter((request) => request.type === MessageType.FINDNODE)).length(1);
+    } finally {
+      service0.sessionService.sendRequest = sendRequest;
+      service0.sessionService.sendResponse = sendResponse;
+    }
   });
 }, 10_000);
