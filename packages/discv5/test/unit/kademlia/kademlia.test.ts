@@ -114,6 +114,15 @@ describe("Kademlia routing table", () => {
       expect(enrs).to.deep.equal(expectedEnrs);
     }
   });
+
+  it("should return undefined for lookups and removals of the local node id", () => {
+    const localEnr = randomENR();
+    const table = new KademliaRoutingTable(localEnr.nodeId);
+    expect(table.getValue(localEnr.nodeId)).to.be.undefined;
+    expect(table.getWithPending(localEnr.nodeId)).to.be.undefined;
+    expect(table.removeById(localEnr.nodeId)).to.be.undefined;
+    expect(table.remove(localEnr)).to.be.undefined;
+  });
 });
 
 function randomENR(): ENR {

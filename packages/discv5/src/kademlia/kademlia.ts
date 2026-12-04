@@ -62,6 +62,9 @@ export class KademliaRoutingTable extends (EventEmitter as {new (): BucketEventE
    * Returns the entry if it existed.
    */
   removeById(id: NodeId): IEntry<ENR> | undefined {
+    if (this.localId === id) {
+      return undefined;
+    }
     const bucket = this.bucketForId(id);
     return bucket.removeById(id);
   }
@@ -72,6 +75,9 @@ export class KademliaRoutingTable extends (EventEmitter as {new (): BucketEventE
    * Returns the entry if it existed.
    */
   remove(value: ENR): IEntry<ENR> | undefined {
+    if (this.localId === value.nodeId) {
+      return undefined;
+    }
     const bucket = this.bucketForValue(value);
     return bucket.remove(value);
   }
@@ -188,6 +194,9 @@ export class KademliaRoutingTable extends (EventEmitter as {new (): BucketEventE
    * Gets the ENR if stored, does not include pending values
    */
   getValue(id: NodeId): ENR | undefined {
+    if (this.localId === id) {
+      return undefined;
+    }
     const bucket = this.bucketForId(id);
     return bucket.getValue(id);
   }
@@ -196,6 +205,9 @@ export class KademliaRoutingTable extends (EventEmitter as {new (): BucketEventE
    * Gets the IEntryFull if stored, includes pending values
    */
   getWithPending(id: NodeId): IEntryFull<ENR> | undefined {
+    if (this.localId === id) {
+      return undefined;
+    }
     const bucket = this.bucketForId(id);
     return bucket.getWithPending(id);
   }
