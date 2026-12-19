@@ -298,7 +298,7 @@ export class Bucket extends (EventEmitter as {new (): BucketEventEmitter}) {
     // Update firstConnectedIndex
     switch (entry.status) {
       case EntryStatus.Connected: {
-        if (this.firstConnectedIndex === index && index === this.nodes.length - 1) {
+        if (this.firstConnectedIndex === index && index === this.nodes.length) {
           // It was the last connected node.
           this.firstConnectedIndex = undefined;
         }
