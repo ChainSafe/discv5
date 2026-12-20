@@ -53,4 +53,28 @@ describe("GRCA limit", () => {
   }
 });
 
+describe("GRCA prune", () => {
+  it("does not change any outcome", () => {
+    // Small deterministic PRNG so failures reproduce
+    let seed = 1;
+    const rand = (): number => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31;
+      return seed / 2 ** 31;
+    };
+
+    const quota = {maxTokens: 4, replenishAllEvery: 2000};
+    const pruned = RateLimiterGRCA.fromQuota<number>(quota);
+    const unpruned = RateLimiterGRCA.fromQuota<number>(quota);
+
+    let ms = 0;
+    for (let i = 0; i < 20_000; i++) {
+      ms += Math.floor(rand() * 200);
+      if (i % 50 === 0) pruned.prune(ms);
+      const key = Math.floor(rand() * 20);
+      const tokens = 1 + Math.floor(rand() * 2);
+      expect(pruned.allows(key, tokens, ms)).toBe(unpruned.allows(key, tokens, ms));
+    }
+  });
+});
+
 type Seconds = number;
