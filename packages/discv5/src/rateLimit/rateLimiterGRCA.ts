@@ -78,8 +78,13 @@ export class RateLimiterGRCA<Key> {
     return true;
   }
 
-  /** Removes keys for which their bucket is full by `time_limit` */
-  prune(timeLimit: MiliSeconds): void {
+  /**
+   * Removes keys for which their bucket is full by `timeLimit`, defaults to now.
+   * A removed key behaves exactly like a key with a full bucket, so this does not change any later outcome as long as
+   * later calls to `allows` are at or after `timeLimit`. Callers that pass their own `msSinceStart` to `allows` must
+   * pass a matching `timeLimit`.
+   */
+  prune(timeLimit: MiliSeconds = Date.now() - this.startTimeMs): void {
     for (const entry of this.tatPerKey.entries()) {
       // remove those for which tat < lim
       if (entry[1] < timeLimit) {
