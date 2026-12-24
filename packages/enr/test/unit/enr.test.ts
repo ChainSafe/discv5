@@ -1,3 +1,4 @@
+import * as Rlp from "@ethereumjs/rlp";
 import {generateKeyPair} from "@libp2p/crypto/keys";
 import {peerIdFromString} from "@libp2p/peer-id";
 import {multiaddr} from "@multiformats/multiaddr";
@@ -302,16 +303,58 @@ describe("ENR", () => {
       }
     });
 
-    it("should throw decoding error - no public key", () => {
+    it("should throw decoding error - key that is not valid UTF-8", () => {
+      // The key in place of secp256k1 holds the bytes 73 67 75 d5 eb ...
       try {
         const txt =
           "enr:-IS4QJ2d11eu6dC7E7LoXeLMgMP3kom1u3SE8esFSWvaHoo0dP1jg8O3-nx9ht-EO3CmG7L6OkHcMmoIh00IYWB92QABgmlkgnY0gmlwhH8AAAGJc2d11eu6dCsxoQIB_c-jQMOXsbjWkbN-kj99H57gfId5pfb4wa1qxwV4CIN1ZHCCIyk";
         ENR.decodeTxt(txt);
         expect.fail("Expect error here");
       } catch (err: any) {
-        expect(err.message).to.be.equal("Pubkey doesn't exist");
+        expect(err.message).to.be.equal("Decoded ENR invalid key: must be valid UTF-8 without a leading BOM");
       }
     });
+  });
+});
+
+describe("ENR keys as byte strings", () => {
+  const privateKey = hexToBytes("b71c71a67e1177ad4e901695e1b4b9ee17ae16c6668d313eac2f96dbcda3f291");
+  const bom = [0xef, 0xbb, 0xbf];
+  const id: [Uint8Array, Uint8Array] = [utf8ToBytes("id"), utf8ToBytes("v4")];
+  const ip: [Uint8Array, Uint8Array] = [utf8ToBytes("ip"), Uint8Array.of(1, 2, 3, 4)];
+  const key: [Uint8Array, Uint8Array] = [utf8ToBytes("secp256k1"), getV4Crypto().publicKey(privateKey)];
+  const udp: [Uint8Array, Uint8Array] = [utf8ToBytes("udp"), Uint8Array.of(0x76, 0x5f)];
+
+  /** Sign the raw pairs, in the given order, and return the encoded record */
+  function record(pairs: [Uint8Array, Uint8Array][]): Uint8Array {
+    const content = [Uint8Array.of(1), ...pairs.flat()];
+    return Rlp.encode([getV4Crypto().sign(privateKey, Rlp.encode(content)), ...content]);
+  }
+
+  it("should decode a record and encode it again byte for byte", () => {
+    const encoded = record([id, ip, key, udp]);
+    const enr = ENR.decodeFromValues(Rlp.decode(encoded) as Uint8Array[]);
+    expect(enr.ip).to.equal("1.2.3.4");
+    expect(bytesToHex(enr.encode())).to.equal(bytesToHex(encoded));
+  });
+
+  it("should reject a record without a public key", () => {
+    expect(() => ENR.decode(record([id, ip]))).to.throw("Pubkey doesn't exist");
+  });
+
+  it("should reject a key that differs from another key by a leading BOM", () => {
+    const shadow: [Uint8Array, Uint8Array] = [Uint8Array.of(...bom, ...utf8ToBytes("ip")), Uint8Array.of(6, 6, 6, 6)];
+    expect(() => ENR.decode(record([id, ip, key, udp, shadow]))).to.throw("Decoded ENR invalid key");
+  });
+
+  it("should reject a key that is not valid UTF-8", () => {
+    const invalid: [Uint8Array, Uint8Array] = [Uint8Array.of(0xff), utf8ToBytes("x")];
+    expect(() => ENR.decode(record([id, key, invalid]))).to.throw("Decoded ENR invalid key");
+  });
+
+  it("should reject an id scheme with a leading BOM", () => {
+    const bomId: [Uint8Array, Uint8Array] = [utf8ToBytes("id"), Uint8Array.of(...bom, ...utf8ToBytes("v4"))];
+    expect(() => ENR.decode(record([bomId, key]))).to.throw("Unknown enr id scheme");
   });
 });
 

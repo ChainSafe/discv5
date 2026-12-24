@@ -37,7 +37,8 @@ export function id(kvs: ReadonlyMap<ENRKey, ENRValue>): IDScheme {
   const idBuf = kvs.get("id");
   if (!idBuf) throw new Error("id not found");
   const id = bytesToUtf8(idBuf) as IDScheme;
-  if (IDScheme[id] == null) {
+  // Decoding drops a leading BOM and replaces invalid UTF-8, so also compare the bytes
+  if (IDScheme[id] == null || !equalsBytes(utf8ToBytes(id), idBuf)) {
     throw new Error(`Unknown enr id scheme: ${id}`);
   }
   return id;
@@ -135,7 +136,12 @@ export function decodeFromValues(decoded: Uint8Array[]): ENRData {
   for (let i = 2; i < decoded.length; i += 2) {
     const k = decoded[i];
     const v = decoded[i + 1];
-    kvs.set(bytesToUtf8(k), v);
+    const key = bytesToUtf8(k);
+    // Keys are byte strings: reject those that decoding would alias to another key
+    if (!equalsBytes(utf8ToBytes(key), k)) {
+      throw new Error("Decoded ENR invalid key: must be valid UTF-8 without a leading BOM");
+    }
+    kvs.set(key, v);
     signed.push(k, v);
   }
 
