@@ -1,6 +1,9 @@
+import * as Rlp from "@ethereumjs/rlp";
 import {generateKeyPair} from "@libp2p/crypto/keys";
 import {peerIdFromString} from "@libp2p/peer-id";
 import {multiaddr} from "@multiformats/multiaddr";
+import {keccak256} from "ethereum-cryptography/keccak.js";
+import {secp256k1} from "ethereum-cryptography/secp256k1.js";
 import {bytesToHex, hexToBytes, utf8ToBytes} from "ethereum-cryptography/utils.js";
 import {beforeEach, describe, expect, it} from "vitest";
 import {type BaseENR, ENR, SignableENR, getV4Crypto} from "../../src/index.js";
@@ -311,6 +314,28 @@ describe("ENR", () => {
       } catch (err: any) {
         expect(err.message).to.be.equal("Pubkey doesn't exist");
       }
+    });
+  });
+
+  describe("secp256k1 key", () => {
+    const privateKey = hexToBytes("b71c71a67e1177ad4e901695e1b4b9ee17ae16c6668d313eac2f96dbcda3f291");
+
+    /** Sign `[seq, k, v, ...]` with the key and return the encoded record */
+    function record(publicKey: Uint8Array): Uint8Array {
+      const content = [Uint8Array.of(1), utf8ToBytes("id"), utf8ToBytes("v4"), utf8ToBytes("secp256k1"), publicKey];
+      const signature = secp256k1.sign(keccak256(Rlp.encode(content)), privateKey).toCompactRawBytes();
+      return Rlp.encode([signature, ...content]);
+    }
+
+    it("should decode a record with the 33-byte compressed key", () => {
+      const enr = ENR.decode(record(secp256k1.getPublicKey(privateKey, true)));
+      expect(enr.nodeId).to.equal("a448f24c6d18e575453db13171562b71999873db5b286df957af199ec94617f7");
+    });
+
+    it("should reject a validly signed record with the 65-byte uncompressed key", () => {
+      expect(() => ENR.decode(record(secp256k1.getPublicKey(privateKey, false)))).to.throw(
+        "Invalid secp256k1 pubkey: must be a 33-byte compressed key"
+      );
     });
   });
 });

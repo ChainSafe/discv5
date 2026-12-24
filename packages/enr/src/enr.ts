@@ -58,6 +58,10 @@ export function publicKey(id: IDScheme, kvs: ReadonlyMap<ENRKey, ENRValue>): Uin
       if (!pubkey) {
         throw new Error("Pubkey doesn't exist");
       }
+      // EIP-778: the v4 scheme stores the compressed public key, 33 bytes
+      if (pubkey.length !== 33 || (pubkey[0] !== 0x02 && pubkey[0] !== 0x03)) {
+        throw new Error("Invalid secp256k1 pubkey: must be a 33-byte compressed key");
+      }
       return pubkey;
     }
     default:
