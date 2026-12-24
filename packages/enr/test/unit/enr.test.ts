@@ -251,6 +251,50 @@ describe("ENR multiaddr support", () => {
     });
   });
 
+  describe("IPv6 port fallback", () => {
+    it("should use the udp and tcp ports for ip6 when udp6 and tcp6 are absent", () => {
+      // ip6 = 2001:db8::1, udp = tcp = 30303, no udp6 or tcp6 (the shape geth's LocalNode writes)
+      const enr = ENR.decodeTxt(
+        "enr:-Ji4QE0JqUPbv_BQJmzbfI_pFvvC1gVUWoq1FNyTtp55Ryh6Duuk1_d_FcU63SXRNhGNO9-OCXb2QTvPeDYrVI4nmIEBgmlkgnY0g2lwNpAgAQ24AAAAAAAAAAAAAAABiXNlY3AyNTZrMaEDymNMrg1JrLQB2KTGtv6MVbcNEVv0AHacwUAPMljNMTiDdGNwgnZfg3VkcIJ2Xw"
+      );
+      expect(enr.udp6).to.be.undefined;
+      expect(enr.tcp6).to.be.undefined;
+      expect(enr.getLocationMultiaddr("udp6")?.toString()).to.equal("/ip6/2001:db8::1/udp/30303");
+      expect(enr.getLocationMultiaddr("tcp6")?.toString()).to.equal("/ip6/2001:db8::1/tcp/30303");
+      expect(enr.getLocationMultiaddr("udp")?.toString()).to.equal("/ip6/2001:db8::1/udp/30303");
+      expect(enr.getLocationMultiaddr("tcp")?.toString()).to.equal("/ip6/2001:db8::1/tcp/30303");
+    });
+
+    it("should prefer udp6 and tcp6 over udp and tcp for ip6", () => {
+      const enr = SignableENR.createV4(privateKey);
+      enr.ip6 = "2001:db8::1";
+      enr.udp = 30303;
+      enr.tcp = 30303;
+      enr.udp6 = 9000;
+      enr.tcp6 = 9001;
+      expect(enr.getLocationMultiaddr("udp6")?.toString()).to.equal("/ip6/2001:db8::1/udp/9000");
+      expect(enr.getLocationMultiaddr("tcp6")?.toString()).to.equal("/ip6/2001:db8::1/tcp/9001");
+    });
+
+    it("should not use udp6 or tcp6 for ip", () => {
+      const enr = SignableENR.createV4(privateKey);
+      enr.ip = "127.0.0.1";
+      enr.udp6 = 9000;
+      enr.tcp6 = 9001;
+      expect(enr.getLocationMultiaddr("udp4")).to.be.undefined;
+      expect(enr.getLocationMultiaddr("tcp4")).to.be.undefined;
+      expect(enr.getLocationMultiaddr("udp6")).to.be.undefined;
+      expect(enr.getLocationMultiaddr("tcp6")).to.be.undefined;
+    });
+
+    it("should not fall back from quic6 to quic", () => {
+      const enr = SignableENR.createV4(privateKey);
+      enr.ip6 = "2001:db8::1";
+      enr.quic = 9002;
+      expect(enr.getLocationMultiaddr("quic6")).to.be.undefined;
+    });
+  });
+
   it("should properly get enr peer id", async () => {
     const expectedPeerId = peerIdFromString("16Uiu2HAm5rokhpCBU7yBJHhMKXZ1xSVWwUcPMrzGKvU5Y7iBkmuK");
     const enr = ENR.decodeTxt(
