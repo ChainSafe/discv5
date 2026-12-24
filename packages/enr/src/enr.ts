@@ -336,7 +336,10 @@ export abstract class BaseENR {
     };
 
     if (isUdp) {
-      const port = getPortValue(this.kvs, isIpv6 ? "udp6" : "udp");
+      // EIP-778: without udp6, the udp port applies to both IP addresses
+      const port = isIpv6
+        ? (getPortValue(this.kvs, "udp6") ?? getPortValue(this.kvs, "udp"))
+        : getPortValue(this.kvs, "udp");
       if (port === undefined) {
         return undefined;
       }
@@ -348,7 +351,10 @@ export abstract class BaseENR {
       return multiaddr([ipComponent, protoComponent]);
     }
     if (isTcp) {
-      const port = getPortValue(this.kvs, isIpv6 ? "tcp6" : "tcp");
+      // EIP-778: without tcp6, the tcp port applies to both IP addresses
+      const port = isIpv6
+        ? (getPortValue(this.kvs, "tcp6") ?? getPortValue(this.kvs, "tcp"))
+        : getPortValue(this.kvs, "tcp");
       if (port === undefined) {
         return undefined;
       }

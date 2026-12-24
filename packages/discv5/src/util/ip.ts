@@ -80,7 +80,8 @@ export function getSocketAddressMultiaddrOnENR(enr: BaseENR, ipMode: IPMode): Mu
 
 export function getSocketAddressOnENRByFamily(enr: BaseENR, family: 4 | 6): SocketAddress | undefined {
   const ipOctets = enr.kvs.get(family === 4 ? "ip" : "ip6");
-  const port = family === 4 ? enr.udp : enr.udp6;
+  // EIP-778: without udp6, the udp port applies to both IP addresses
+  const port = family === 4 ? enr.udp : (enr.udp6 ?? enr.udp);
   if (ipOctets === undefined || port === undefined) {
     return undefined;
   }

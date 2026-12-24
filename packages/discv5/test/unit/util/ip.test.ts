@@ -193,6 +193,32 @@ describe("get/set SocketAddress on ENR", () => {
     expect(getSocketAddressOnENRByFamily(enr, 6)).to.deep.equal(addr6);
   });
 
+  it("uses the udp port for ip6 when udp6 is absent", () => {
+    const ip6Octets = Uint8Array.from([0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    const enr = SignableENR.createV4(generateKeypair("secp256k1").privateKey);
+    enr.set("ip6", ip6Octets);
+    enr.udp = 30303;
+
+    const addr6: SocketAddress = {ip: {octets: ip6Octets, type: 6}, port: 30303};
+    expect(getSocketAddressOnENRByFamily(enr, 6)).to.deep.equal(addr6);
+    expect(getSocketAddressOnENRByFamily(enr, 4)).to.be.undefined;
+    expect(getSocketAddressOnENR(enr, {ip4: false, ip6: true})).to.deep.equal(addr6);
+    expect(getSocketAddressOnENR(enr, {ip4: true, ip6: true})).to.deep.equal(addr6);
+
+    // An explicit udp6 still wins over udp
+    enr.udp6 = 9000;
+    expect(getSocketAddressOnENRByFamily(enr, 6)).to.deep.equal({...addr6, port: 9000});
+  });
+
+  it("does not use udp6 for ip", () => {
+    const enr = SignableENR.createV4(generateKeypair("secp256k1").privateKey);
+    enr.set("ip", Uint8Array.from([127, 0, 0, 1]));
+    enr.udp6 = 9000;
+
+    expect(getSocketAddressOnENRByFamily(enr, 4)).to.be.undefined;
+    expect(getSocketAddressOnENRByFamily(enr, 6)).to.be.undefined;
+  });
+
   it("keeps dual-stack ENR lookup preference for IPv6", () => {
     const addr4: SocketAddress = {
       ip: {
