@@ -942,6 +942,11 @@ export class Discv5 extends (EventEmitter as {new (): Discv5EventEmitter}) {
 
   private handleTalkReq = (nodeAddr: INodeAddress, message: ITalkReqMessage): void => {
     log("Received TALKREQ message from Node: %o", nodeAddr);
+    // Without a listener nothing knows the protocol, so answer with an empty TALKRESP as the spec requires
+    if (this.listenerCount("talkReqReceived") === 0) {
+      this.sendRpcResponse(nodeAddr, createTalkResponseMessage(message.id, new Uint8Array()));
+      return;
+    }
     this.emit("talkReqReceived", nodeAddr, this.findEnr(nodeAddr.nodeId) ?? null, message);
   };
 
