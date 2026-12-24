@@ -67,13 +67,9 @@ describe("discv5 integration test", () => {
 
     node0.discv5.addEnr(node1.enr.toENR());
 
-    // test a TALKRESP with no response
-    try {
-      await node0.discv5.sendTalkReq(node1.enr.toENR(), Buffer.from([0, 1, 2, 3]), "foo");
-      expect.fail("TALKREQ response should throw when no response is given");
-    } catch {
-      // expected
-    }
+    // test a TALKREQ with no listener: the spec requires an empty TALKRESP
+    const emptyResp = await node0.discv5.sendTalkReq(node1.enr.toENR(), Buffer.from([0, 1, 2, 3]), "foo");
+    expect(emptyResp).to.deep.equal(new Uint8Array());
 
     // test a TALKRESP with a response
     const expectedResp = Buffer.from([4, 5, 6, 7]);
