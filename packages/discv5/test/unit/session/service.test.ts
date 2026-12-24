@@ -5,7 +5,14 @@ import {afterEach, beforeEach, describe, expect, it} from "vitest";
 import {defaultConfig} from "../../../src/config/index.js";
 import {createKeypair} from "../../../src/keypair/index.js";
 import {createFindNodeMessage} from "../../../src/message/index.js";
-import {type IPacket, PacketType, createWhoAreYouPacket} from "../../../src/packet/index.js";
+import {
+  type IPacket,
+  PacketType,
+  createHeader,
+  createWhoAreYouPacket,
+  decodeHandshakeAuthdata,
+  encodeHandshakeAuthdata,
+} from "../../../src/packet/index.js";
 import {SessionService} from "../../../src/session/index.js";
 import {createNodeContact} from "../../../src/session/nodeInfo.js";
 import {UDPTransportService} from "../../../src/transport/index.js";
@@ -85,6 +92,31 @@ describe("session service", () => {
     );
     service0.sendRequest(createNodeContact(enr1.toENR(), {ip4: true, ip6: true}), createFindNodeMessage([0]));
     await Promise.all([receivedRandom, receivedWhoAreYou, establishedSession, receivedMsg]);
+  });
+  it("should keep the challenge after a handshake with an invalid signature", async () => {
+    // send a copy of the handshake with an invalid id signature before the real one
+    const send = transport0.send.bind(transport0);
+    transport0.send = async (to: Multiaddr, toId: string, packet: IPacket) => {
+      if (packet.header.flag === PacketType.Handshake) {
+        const authdata = decodeHandshakeAuthdata(packet.header.authdata);
+        const idSignature = Uint8Array.from(authdata.idSignature);
+        idSignature[0] ^= 1;
+        const header = createHeader(
+          PacketType.Handshake,
+          encodeHandshakeAuthdata({...authdata, idSignature}),
+          packet.header.nonce
+        );
+        await send(to, toId, {...packet, header});
+      }
+      return send(to, toId, packet);
+    };
+    service1.on("whoAreYouRequest", (nodeAddr, authTag) => {
+      service1.sendChallenge(nodeAddr, authTag, enr0.toENR());
+    });
+    const establishedSession = new Promise<void>((resolve) => service1.once("established", () => resolve()));
+    const receivedMsg = new Promise<void>((resolve) => service1.once("request", () => resolve()));
+    service0.sendRequest(createNodeContact(enr1.toENR(), {ip4: true, ip6: true}), createFindNodeMessage([0]));
+    await Promise.all([establishedSession, receivedMsg]);
   });
   it("receiver should drop WhoAreYou packets from destinations without existing pending requests", async () => {
     void transport0.send(addr1, enr1.nodeId, createWhoAreYouPacket(Buffer.alloc(12), BigInt(0)));
