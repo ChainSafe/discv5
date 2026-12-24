@@ -563,7 +563,7 @@ export class SessionService extends (EventEmitter as {new (): StrictEventEmitter
         messageAd: encodeChallengeData(packet.maskingIv, packet.header),
       });
     } catch (e) {
-      if ((e as Error).name === ERR_INVALID_SIG) {
+      if (e instanceof Error && e.message === ERR_INVALID_SIG) {
         log("Authentication header contained invalid signature. Ignoring packet from: %o", nodeAddr);
         this.activeChallenges.set(nodeAddrStr, challenge);
       } else {
